@@ -114,6 +114,7 @@ create table public.live_games (
   base_amount   integer not null check (base_amount >= 0),  -- 底
   tai_amount    integer not null check (tai_amount > 0),    -- 每台
   first_dealer  integer not null check (first_dealer between 0 and 3), -- 起莊座位
+  seats         text[] not null,                             -- 開局時的四個座位（第一把開打前畫面要用）
   house_fee_mode   text not null default 'none'
                    check (house_fee_mode in ('none', 'per_jiang')), -- 東錢不計入／計入
   house_fee_amount integer check (house_fee_amount > 0),  -- 每次 X 元（計入時必填）
@@ -193,6 +194,13 @@ type ReplayedHand = LiveHand & {
 | `abandon_live_game(password, game_id)` | 放棄這場（軟刪除） |
 
 金額計算在前端（即時預覽）和資料庫（結算）各寫一份，用同一組測試案例確認兩邊算出一樣的結果。
+
+實作見 `supabase/migrations/0005_live_games.sql`，補充：
+
+- 重播在 `private.replay_live_game`（anon 不能直接呼叫）。`save_hand`、`delete_hand` 寫入後都會整場重播一次並回傳結果；任何一把因此變得不合法（例如改了前面一把，後面莊家胡牌的台數就不夠），就 raise 並整筆回滾，資料不會變。
+- 錯誤訊息格式為 `invalid_hand: 第 N 把：…`，內容與前端 `validateHand` 相同。
+- `finish_live_game` 直接呼叫 `save_record` 寫入紀錄，所以人數、名字、將數、加總為 0 的檢查和一般新增紀錄完全一樣，牌咖與場地名單也會一起更新。
+- 寫入時用 `select … for update` 鎖住牌局，避免兩台裝置同時記同一把。
 
 ## 畫面
 

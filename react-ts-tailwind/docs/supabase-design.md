@@ -119,6 +119,7 @@ create policy "anyone can read" on public.known_players
 | `add_venue(password, name)` | 新增場地 |
 | `forget_venue(password, name)` | 從場地名單移除 |
 | `change_edit_password(old_password, new_password)` | 更改密碼 |
+| `start_live_game`、`save_hand`、`delete_hand`、`finish_live_game`、`abandon_live_game` | 逐把計台（0005），見 [hand-by-hand-design.md](hand-by-hand-design.md) |
 
 `save_record` 在資料庫端也會再驗證一次規則，和前端一致：
 
@@ -154,6 +155,8 @@ anon 可以一直呼叫 `verify_edit_password` 試密碼。降低風險的做法
 | `supabase/migrations/0001_init.sql` | 資料表、RLS、函式，在 SQL Editor 執行一次 |
 | `supabase/migrations/0002_venues_and_players.sql` | 場地名單、紀錄的場地欄位、手動新增牌咖 |
 | `supabase/migrations/0003_venue_required.sql` | `save_record` 要求必填場地 |
+| `supabase/migrations/0004_rename_player.sql` | 牌咖改名 |
+| `supabase/migrations/0005_live_games.sql` | 逐把計台：`live_games`、`live_game_hands`、重播函式、寫入函式 |
 | `supabase/set-password.sql` | 設定或重設編輯密碼 |
 | `src/lib/api.ts` | 前端呼叫 Supabase 的函式 |
 | `src/lib/supabase.ts` | 建立 Supabase client |
