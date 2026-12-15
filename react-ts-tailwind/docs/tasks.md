@@ -206,7 +206,7 @@
 
 設計見 [hand-by-hand-design.md](hand-by-hand-design.md)。
 
-- [ ] 17.1 重播計算 `src/lib/handReplay.ts`：換莊、連莊（連 N 拉 N）、風圈、將數、金額（閒家自摸時莊家多付莊台）、一炮多響、東錢（自摸抽東、補東、本將收滿 N 次）與單元測試
+- [x] 17.1 重播計算 `src/lib/handReplay.ts`（移植自 JueSuan 的 `scoreRound`／`applyRound`／`windRound`）：換莊、連莊（連 N 拉 N）、風圈、將數、金額（閒家自摸時莊家多付莊台）、一炮多響、東錢（自摸抽東、補東、本將收滿 N 次）與單元測試
 - [ ] 17.2 migration `0005_live_games.sql`：`live_games`（含預留的 `group_id`，先不加外鍵）、`live_game_hands`、RLS、RPC（`start_live_game`、`save_hand`、`delete_hand`、`finish_live_game`、`abandon_live_game`）
 - [ ] 17.3 migration 在 PGlite 模擬環境驗證，並和 `handReplay.ts` 用同一組案例比對金額
 - [ ] 17.4 在 Supabase SQL Editor 執行 `0005_live_games.sql`

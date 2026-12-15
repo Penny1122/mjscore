@@ -40,6 +40,48 @@ export type KnownPlayer = {
   lastPlayedAt: string | null
 }
 
+/** 逐把計台：一把的結果 */
+export type HandResultType = 'discard' | 'self_draw' | 'draw'
+
+/** 逐把計台：一位胡牌者 */
+export type HandWin = {
+  /** 座位 0～3（東南西北） */
+  seat: number
+  /** 總台數，可為 0 */
+  tai: number
+}
+
+/** 逐把計台：一把的事實（只存這些，其他由重播算出） */
+export type LiveHand = {
+  /** 這一把四個座位的人（東南西北順序） */
+  seats: [string, string, string, string]
+  result: HandResultType
+  /** 流局為空、自摸 1 位、放槍 1～3 位 */
+  wins: HandWin[]
+  /** 放槍者座位；自摸、流局為 undefined */
+  loserSeat?: number
+  /** 各座位這一把補東的金額（元） */
+  topUp: [number, number, number, number]
+}
+
+export type HouseFeeSetting =
+  | { mode: 'none' }
+  /** 每將抽 times 次、每次 amount 元，由自摸的人出，不足用補東 */
+  | { mode: 'per_jiang'; amount: number; times: number }
+
+/** 逐把計台：開局設定 */
+export type LiveGameSettings = {
+  /** 底（元） */
+  baseAmount: number
+  /** 每台（元） */
+  taiAmount: number
+  /** 起莊座位 0～3 */
+  firstDealer: number
+  houseFee: HouseFeeSetting
+  /** 允許一炮多響 */
+  allowMultiWin: boolean
+}
+
 /** 場地名單 */
 export type Venue = {
   name: string

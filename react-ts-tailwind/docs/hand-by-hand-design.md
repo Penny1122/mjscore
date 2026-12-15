@@ -19,6 +19,7 @@
 7. **結束後自動產生一筆現有格式的紀錄**：總覽、稱號、個人頁都不用改；逐把明細另外保存，可以回顧。
 8. **進行中的牌局存 Supabase**：每把存檔就寫進雲端，換裝置、重新整理都不會掉；需解鎖才能記。
 9. **流局時莊家連莊**：連莊次數 +1，不算錢。
+10. **允許 0 台胡牌**：只收底。但莊家胡牌時仍受台數下限限制（見〈實作參考：JueSuan〉）。
 
 ## 計算規則
 
@@ -134,7 +135,7 @@ create table public.live_game_hands (
   seats       text[] not null check (array_length(seats, 1) = 4), -- 這一把四個座位的人（東南西北順序）
   result      text not null check (result in ('discard', 'self_draw', 'draw')),
   winner_seats integer[] not null default '{}',   -- 胡牌者座位；流局為空、自摸 1 位、放槍 1～3 位
-  tais         integer[] not null default '{}',   -- 與 winner_seats 一一對應的總台數（皆 > 0）
+  tais         integer[] not null default '{}',   -- 與 winner_seats 一一對應的總台數（皆 >= 0，允許 0 台）
   loser_seat   integer check (loser_seat between 0 and 3), -- 放槍者；自摸、流局為 null
   top_up      integer[] not null default '{0,0,0,0}'
               check (array_length(top_up, 1) = 4),     -- 各座位這一把補東的金額（元，非負）
@@ -198,7 +199,7 @@ type ReplayedHand = LiveHand & {
 | 頁面 | 內容 |
 | --- | --- |
 | 開局 | 日期、場地、底、每台、四個座位（從牌咖名單點選）、起莊、東錢方式（不計入／計入：每次 X 元、每將 N 次）、一炮多響（截胡／允許多響） |
-| 牌局進行中 | 上方：目前風圈、第幾將、莊家與連莊（例「東風 第 1 將｜莊：小明 連 1 拉 1」）、四人目前累計輸贏、本將東錢已收 k / N 次；中間：記一把（放槍／自摸／流局 → 點放槍者 → 點胡牌者（允許多響時可點多位） → 每位胡牌者輸入台數 → 補東（選填） → 預覽每人金額 → 存）；下方：逐把列表，可點開修改或刪除 |
+| 牌局進行中 | 上方：目前風圈、第幾將、莊家與連莊（例「第 1 將 東三連一｜莊：小明」）、四人目前累計輸贏、本將東錢已收 k / N 次；中間：記一把（放槍／自摸／流局 → 點放槍者 → 點胡牌者（允許多響時可點多位） → 每位胡牌者輸入台數 → 補東（選填） → 預覽每人金額 → 存）；下方：逐把列表，可點開修改或刪除 |
 | 換人 | 在進行中頁面點座位換人，從下一把生效 |
 | 結算 | 每人總輸贏、預填將數（可改）、東錢（計入時顯示總共收了多少；不計入時手動填），存檔後產生一筆紀錄並跳到該筆明細 |
 | 紀錄明細 | 由逐把牌局產生的紀錄，多一個「逐把明細」區塊可回顧 |
@@ -213,9 +214,40 @@ type ReplayedHand = LiveHand & {
 - 即時同步（旁觀的人要重新整理才看到最新一把）
 - 帳號、牌群（只預留 `group_id` 欄位，見〈預留：多群〉）
 
+## 實作參考：JueSuan
+
+計分邏輯沿用你的 JueSuan 專案（`C:\Users\penny.chen\JueSuan`，規則見其 `docs/scoring-rules.md`，程式在 `frontend/src/modules/scoring/`），再加上東錢、一炮多響、換人、多將。
+
+### 兩邊已經一致的規則
+
+| 規則 | JueSuan 出處 |
+| --- | --- |
+| 每筆付款 = 底 ＋ 台數 × 每台 | `scoreRound.ts` 的 `calculateAmount` |
+| 只有閒家自摸時，莊家那筆多付 2 × 連莊 ＋ 1 台 | `scoreRound.ts` 的 `calculateStreakBonusTai` |
+| 莊家胡牌連莊；閒家胡牌換給下一個座位、連莊歸 0 | `applyRound.ts` 的 `getDealerUpdate`、`getNextDealer` |
+| 局數 東起 → 東二 → 東三 → 東底 → 南起 … → 北底，只有換莊時前進 | `windRound.ts` |
+| 結算以交易明細（付款者、收款者、金額、原因）表示，玩家輸贏由明細加總 | `types.ts` 的 `ScoreTransaction` |
+
+### 從 JueSuan 多拿進來的規則
+
+- **莊家胡牌的台數下限**：莊家胡牌（自摸或放槍胡）時，填的總台數要含莊台，所以不得小於 2 × 連莊 ＋ 1，否則不能存（JueSuan `applyRound.ts` 的 `validateDealerMinimumTai`）。一炮多響時，對其中是莊家的那位胡牌者檢查。
+- **局數顯示**：「東三」、「東三連一」，取代原本的「東風 第 1 將｜莊：小明 連 1 拉 1」中的風圈寫法。
+
+### mjscore 要改或新增的部分
+
+| 項目 | JueSuan | mjscore |
+| --- | --- | --- |
+| 狀態怎麼來 | 每局套用一次（`applyRound`），存整個 `GameState`；只能復原最後一局 | 只存每把的事實，每次從頭重播；可以修改或刪除中間任何一把。重播就是依序呼叫改寫後的單把計分 |
+| 玩家 | 開局固定四人，`Player` 綁座位 | 每把各自記四個座位的人名，可以換人；輸贏依人名彙總 |
+| 北底之後 | 牌局結束 | 進入下一將，從東起重新開始 |
+| 一炮多響 | 不支援 | 依開局設定，放槍可有 1～3 位胡牌者，各自一筆交易 |
+| 東錢 | 沒有 | 交易的收款方可以是「東」（不屬於任何玩家）；原因分「自摸抽東」與「補東」 |
+| 流局 | `rules.draw.dealerContinues` 可設定 | 固定連莊 |
+| 規則設定 | 底可停用、放槍可設多家付等 | 不需要，固定為上面的規則 |
+
 ## 實作步驟
 
-1. `src/lib/handReplay.ts`：重播計算（換莊、連莊、風圈、將數、金額）與單元測試，先把規則釘死。
+1. `src/lib/handReplay.ts`：從 JueSuan 的 `scoreRound.ts`、`applyRound.ts`、`windRound.ts` 移植單把計分與換莊、局數，改成重播；加上一炮多響、東錢、換人、多將。測試從 JueSuan 對應的 `*.test.ts` 移植案例，再補新規則的案例，先把規則釘死。
 2. migration `0005_live_games.sql`：資料表、RLS、RPC；在 PGlite 模擬環境驗證，並和前端用同一組案例比對金額。
 3. 開局、進行中、結算三個畫面。
 4. 紀錄明細加上逐把明細。
