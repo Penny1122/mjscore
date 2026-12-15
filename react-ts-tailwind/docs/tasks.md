@@ -208,7 +208,7 @@
 
 - [x] 17.1 重播計算 `src/lib/handReplay.ts`（移植自 JueSuan 的 `scoreRound`／`applyRound`／`windRound`）：換莊、連莊（連 N 拉 N）、風圈、將數、金額（閒家自摸時莊家多付莊台）、一炮多響、東錢（自摸抽東、補東、本將收滿 N 次）與單元測試
 - [x] 17.2 migration `0005_live_games.sql`：`live_games`（含預留的 `group_id`，先不加外鍵）、`live_game_hands`、RLS、RPC（`start_live_game`、`save_hand`、`delete_hand`、`finish_live_game`、`abandon_live_game`）
-- [ ] 17.3 migration 在 PGlite 模擬環境驗證，並和 `handReplay.ts` 用同一組案例比對金額（已先跑過 20 項煙霧測試：載入 0001～0005、東錢、改前面一把被拒並回滾、截胡／雙響、換人、刪除重編號、結算產生紀錄、錯密碼、anon 權限；還沒做完整的同案例比對）
+- [x] 17.3 migration 在 PGlite 模擬環境驗證，並和 `handReplay.ts` 用同一組案例比對金額：`supabase/tests/liveGames.test.ts`（`pnpm test:db`），20 個固定案例＋修改／刪除＋60 場隨機牌局（新增、修改、刪除、結算），每一步比對每人輸贏、預填將數、東錢、下一把狀態與錯誤訊息；故意改錯莊家加成時會失敗
 - [ ] 17.4 在 Supabase SQL Editor 執行 `0005_live_games.sql`
 - [ ] 17.5 開局畫面：日期、場地、底、每台、四座位、起莊、東錢方式、一炮多響
 - [ ] 17.6 進行中畫面：風圈／將／莊家連莊、累計輸贏、本將東錢 k / N、記一把（含補東）、逐把列表可修改刪除、換人

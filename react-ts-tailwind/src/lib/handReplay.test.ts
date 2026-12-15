@@ -264,6 +264,12 @@ describe('換人與重播', () => {
     ])
   })
 
+  it('名字最多 30 個字', () => {
+    const result = replayHands(settings, [draw({ seats: ['A', 'B', 'C', '一'.repeat(31)] })])
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.message).toBe('第 1 把：名字最多 30 個字')
+  })
+
   it('同一把不能有重複的人', () => {
     expect(replayHands(settings, [draw({ seats: ['A', 'B', 'A', 'D'] })]).ok).toBe(false)
   })

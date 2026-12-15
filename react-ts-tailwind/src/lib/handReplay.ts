@@ -113,6 +113,7 @@ export function validateHand(
 ): string | null {
   const names = hand.seats.map((s) => s.trim())
   if (names.some((n) => n === '')) return '四個座位都要有人'
+  if (names.some((n) => [...n].length > 30)) return '名字最多 30 個字'
   if (new Set(names).size !== 4) return '同一把不能有重複的人'
 
   if (hand.topUp.length !== 4 || hand.topUp.some((v) => !isNonNegativeInt(v))) {

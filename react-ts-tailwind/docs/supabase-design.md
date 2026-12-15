@@ -161,6 +161,7 @@ anon 可以一直呼叫 `verify_edit_password` 試密碼。降低風險的做法
 | `src/lib/api.ts` | 前端呼叫 Supabase 的函式 |
 | `src/lib/supabase.ts` | 建立 Supabase client |
 | `e2e/fakeSupabase.ts` | 瀏覽器測試用的假 Supabase |
+| `supabase/tests/liveGames.test.ts` | 用 PGlite 載入全部 migration，比對逐把計台前端與資料庫的計算（`pnpm test:db`） |
 
 讀取失敗時 supabase-js 會自動重試 3 次（約 7 秒）才顯示錯誤畫面。
 

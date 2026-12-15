@@ -193,7 +193,7 @@ type ReplayedHand = LiveHand & {
 | `finish_live_game(password, game_id, house_fee, rounds)` | 重播算出每人總金額，呼叫現有 `save_record` 的同一套驗證寫入一筆紀錄，並把牌局標為 finished。東錢計入時 `house_fee` 由重播算出，傳入的值忽略；不計入時用傳入的值 |
 | `abandon_live_game(password, game_id)` | 放棄這場（軟刪除） |
 
-金額計算在前端（即時預覽）和資料庫（結算）各寫一份，用同一組測試案例確認兩邊算出一樣的結果。
+金額計算在前端（即時預覽）和資料庫（結算）各寫一份，用同一組測試案例確認兩邊算出一樣的結果：`supabase/tests/liveGames.test.ts`，執行 `pnpm test:db`（用 PGlite 在本機載入全部 migration，不會碰到真的 Supabase）。改其中一邊的規則時，一定要跑這個測試。
 
 實作見 `supabase/migrations/0005_live_games.sql`，補充：
 
