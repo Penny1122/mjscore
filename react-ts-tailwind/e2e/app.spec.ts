@@ -987,6 +987,41 @@ test.describe('牌群成員與設定', () => {
   })
 })
 
+test.describe('總覽的賽季', () => {
+  test('戰績排行預設看本賽季（今年），可以切到去年或全部', async ({ page, fake }) => {
+    await page.clock.setFixedTime(new Date('2026-12-16T12:00:00+08:00'))
+    fake.records.push(
+      { ...seedRecord('y26', '今年贏家'), date: '2026-03-01', created_at: '2026-03-01' },
+      { ...seedRecord('y25', '去年贏家'), date: '2025-06-01', created_at: '2025-06-01' },
+    )
+    await page.goto('/')
+    const season = page.getByLabel('賽季')
+    await expect(season).toHaveValue('2026')
+    await expect(season.locator('option:checked')).toHaveText('2026 賽季（本賽季）')
+    const names = page.getByTestId('standing')
+    await expect(names.first()).toContainText('今年贏家')
+    await expect(page.getByRole('list', { name: '戰績排行' })).not.toContainText('去年贏家')
+
+    await season.selectOption('2025')
+    await expect(names.first()).toContainText('去年贏家')
+    await expect(page.getByRole('list', { name: '戰績排行' })).not.toContainText('今年贏家')
+
+    await season.selectOption('all')
+    await expect(page.getByRole('list', { name: '戰績排行' })).toContainText('今年贏家')
+    await expect(page.getByRole('list', { name: '戰績排行' })).toContainText('去年贏家')
+  })
+
+  test('新的一年還沒紀錄時，本賽季顯示還沒有紀錄', async ({ page, fake }) => {
+    await page.clock.setFixedTime(new Date('2027-01-02T12:00:00+08:00'))
+    fake.records.push({ ...seedRecord('y26', '今年贏家'), date: '2026-03-01', created_at: '2026-03-01' })
+    await page.goto('/')
+    await expect(page.getByLabel('賽季')).toHaveValue('2027')
+    await expect(page.getByText('這個賽季還沒有紀錄')).toBeVisible()
+    await page.getByLabel('賽季').selectOption('2026')
+    await expect(page.getByTestId('standing').first()).toContainText('今年贏家')
+  })
+})
+
 test.describe('頭像選單的邀請朋友', () => {
   test('管理員點「邀請朋友」直接到邀請區塊，可以產生連結', async ({ page, fake }) => {
     await page.goto('/')

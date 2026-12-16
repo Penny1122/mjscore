@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import type { GameRecord, KnownPlayer, Venue } from '../types'
+import { inSeason, seasonLabel, seasonOf, seasonOptions, type Season } from '../lib/season'
 import { amountColorClass, formatAmount, formatDate, todayString } from '../lib/format'
 import { computeStandings, countBy, formatPercent, summarize } from '../lib/stats'
 import { computeProfile, MIN_TOGETHER } from '../lib/profile'
@@ -90,11 +92,15 @@ function Labels({
 }
 
 export function OverviewPage({ records, players, venues, onOpenPlayer }: OverviewPageProps) {
-  const standings = computeStandings(records)
-  const titles = computeTitles(records, standings, todayString())
+  const today = todayString()
+  // 戰績排行預設看本賽季（今年）
+  const [season, setSeason] = useState<Season>(() => seasonOf(today))
+  const ranked = inSeason(records, season)
+  const standings = computeStandings(ranked)
+  const titles = computeTitles(ranked, standings, today)
   const rivals = new Map(
     standings.map((s) => {
-      const p = computeProfile(records, s.name)
+      const p = computeProfile(ranked, s.name)
       return [s.name, { nemesis: p.nemesis, atm: p.atm }]
     }),
   )
@@ -114,11 +120,28 @@ export function OverviewPage({ records, players, venues, onOpenPlayer }: Overvie
       </dl>
 
       <section className={cardClass} aria-labelledby="standings-heading">
-        <h2 id="standings-heading" className="mb-1 font-medium text-slate-100">
-          戰績排行
-        </h2>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <h2 id="standings-heading" className="font-medium text-slate-100">
+            戰績排行
+          </h2>
+          <select
+            aria-label="賽季"
+            value={String(season)}
+            onChange={(e) => setSeason(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+            className="h-9 rounded-lg border border-slate-700 bg-slate-950 px-2 text-sm text-slate-200"
+          >
+            {seasonOptions(records, today).map((y) => (
+              <option key={y} value={y}>
+                {seasonLabel(y, today)}
+              </option>
+            ))}
+            <option value="all">{seasonLabel('all', today)}</option>
+          </select>
+        </div>
         {standings.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-500">還沒有任何紀錄</p>
+          <p className="py-8 text-center text-sm text-slate-500">
+            {records.length === 0 ? '還沒有任何紀錄' : '這個賽季還沒有紀錄'}
+          </p>
         ) : (
           <>
             <ol className="divide-y divide-slate-800" aria-label="戰績排行">
@@ -175,7 +198,7 @@ export function OverviewPage({ records, players, venues, onOpenPlayer }: Overvie
               ))}
             </ol>
             <p className="mt-2 text-xs leading-5 text-slate-600">
-              點名字看個人數據。總分為所有紀錄金額加總，不含東錢。勝率 = 贏錢場數 ÷ 出場場數（0
+              賽季以一年劃分（1/1～12/31），預設看本賽季。點名字看個人數據。總分為所選賽季的紀錄金額加總，不含東錢。勝率 = 贏錢場數 ÷ 出場場數（0
               元不算贏）。連勝／連敗從最近一場往回數，打平會中斷。 剋星／提款機：同桌至少{' '}
               {MIN_TOGETHER} 場，同一場金額比對方高算贏，淨勝場最差／最好的對手。
             </p>

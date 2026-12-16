@@ -236,6 +236,7 @@
 - [x] 18.7a 閒家詐胡賠莊家那份另加莊台（莊家詐胡不加）：`handReplay.ts`、計算分數對話框算式、migration `0009_false_win_dealer_tai.sql`；`0008` 補上明確的讀取授權（新的 Supabase 專案不會自動授權）
 - [x] 18.7b 牌咖連結帳號與跨牌群個人戰績（設計 `docs/personal-stats-design.md`）：migration `0010_player_links.sql`（PGlite 測試 `supabase/tests/playerLinks.test.ts`）、名單「這是我」、成員頁改對應的牌咖、`/me` 我的戰績（總覽、走勢、日曆、最近牌局、詳細數據）
 - [x] 18.7c 罰台（喊碰不碰）：賠被喊碰的那家 1 台、不算一把；牌桌「罰台」按鈕與對話框、逐把列表、成績統計；migration `0011_live_penalty.sql`
+- [x] 18.7d 逐把計台：一將打完的提示；頭像選單「邀請朋友」；總覽戰績排行加賽季（一年一季，預設本賽季，可選往年或全部）
 - [ ] 18.8 上線：部署新前端的同時在 Supabase 依序執行 `0008_group_permissions.sql`、`0009_false_win_dealer_tai.sql`、`0010_player_links.sql`、`0011_live_penalty.sql`（分開執行），你用管理員邀請加入樹兔姆聯盟；`supabase/set-password.sql` 不再需要。Supabase → Authentication → URL Configuration 的 Redirect URLs 要加正式網址的 `https://<網域>/**`（登入後會回到 `/join/…`、`/g/…`）
 
 ## 之後再做
