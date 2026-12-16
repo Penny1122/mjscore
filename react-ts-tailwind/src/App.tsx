@@ -3,7 +3,7 @@ import type { User } from '@supabase/supabase-js'
 import type { GameRecord, GameRecordInput, KnownPlayer, LiveGame, LiveGameInput, LiveHand, Venue } from './types'
 import { api, auth, createShareApi } from './lib/supabase'
 import { useAuth } from './lib/useAuth'
-import { toApiError, type Api, type GroupRole, type MyGroup } from './lib/api'
+import { isAuthError, toApiError, type Api, type GroupRole, type MyGroup } from './lib/api'
 import { loadLastGroup, saveLastGroup, useRoute } from './lib/route'
 import { canChange, canManage, canWrite } from './lib/roles'
 import { AccountMenu, Avatar } from './components/AccountMenu'
@@ -560,6 +560,8 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
       await action()
       return true
     } catch (e) {
+      // 角色可能在別處被改了或被移出牌群：重新讀取，按鈕跟著新角色
+      if (isAuthError(e)) void account.refreshGroups()
       setError(toApiError(e).message)
       window.scrollTo({ top: 0 })
       return false
