@@ -358,21 +358,24 @@ test.describe('逐把計台：記一把', () => {
     await expect(page.getByTestId('house-fee-total')).toContainText('0')
   })
 
-  test('詐胡賠三家、莊家連莊；補東算進本將東錢次數', async ({ page, fake }) => {
+  test('閒家詐胡賠三家、賠莊家另加莊台、莊家連莊；補東算進本將東錢次數', async ({ page, fake }) => {
     await openSeededGame(page)
     const d = await scoreFor(page, '老王')
     await method(d, '詐胡')
     await expect(d.getByRole('radiogroup', { name: '放槍人' })).toHaveCount(0)
     await d.getByLabel('老王的台數', { exact: true }).fill('1')
-    await expect(d.getByTestId('score-formula')).toHaveText('每家　底 100 ＋ 台 20 ＝ 120')
+    await expect(d.getByTestId('score-formula')).toHaveText('每家　底 100 ＋ 台 20（莊家另加莊 20） ＝ 120')
     await d.getByRole('button', { name: '＋ 補東' }).click()
     await d.getByLabel('阿華補東').fill('200')
-    await expect(d.getByLabel('這一把金額')).toContainText('-360')
+    // 小美、阿華各 120，莊家阿明 120 ＋ 莊台 20
+    await expect(d.getByLabel('這一把金額')).toContainText('-380')
+    await expect(d.getByLabel('這一把金額')).toContainText('+140')
     await d.getByRole('button', { name: '確定' }).click()
 
     await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東起連一')
     await expect(page.getByLabel('牌局狀態')).toContainText('已收 2 / 2 次')
-    await expect(seatCard(page, '老王')).toContainText('-360')
+    await expect(seatCard(page, '老王')).toContainText('-380')
+    await expect(seatCard(page, '阿明')).toContainText('+140')
     await expect(seatCard(page, '阿華')).toContainText('-80')
     await liveTab(page, '逐把紀錄')
     await expect(page.getByRole('button', { name: /第 1 把：老王 1 台 詐胡（賠三家）/ })).toContainText('東錢 200')

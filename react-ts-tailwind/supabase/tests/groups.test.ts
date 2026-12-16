@@ -28,7 +28,8 @@ const FOUR = (a: number, b: number, c: number) => [
 ]
 
 beforeAll(async () => {
-  db = await createDb({ until: '0007' })
+  // 0007 跑在正式專案（舊專案，有自動授權）
+  db = await createDb({ until: '0007', legacyGrants: true })
 
   // 舊資料：3 筆紀錄（其中 1 筆已刪除）、名單上多一位沒打過的牌咖、多一個場地、1 場進行中的逐把牌局
   await saveRecord('2026-12-01', FOUR(100, 200, -50))

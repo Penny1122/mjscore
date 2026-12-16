@@ -258,8 +258,18 @@ describe('詐胡', () => {
     ...extra,
   })
 
-  it('詐胡者賠三家，每家 底 ＋ 台數 × 每台，莊家不加莊台', () => {
-    expect(lastAmounts(settings, [falseWin(2, 3)])).toEqual([160, 160, -480, 160])
+  it('閒家詐胡賠三家，每家 底 ＋ 台數 × 每台，賠莊家那份另加莊台', () => {
+    // 莊家 A（座位 0）沒連莊：莊台 1 台
+    expect(lastAmounts(settings, [falseWin(2, 3)])).toEqual([180, 160, -500, 160])
+  })
+
+  it('莊家連莊時，閒家詐胡賠莊家的莊台是 1 ＋ 2 × 連莊', () => {
+    // 流局後莊家連一：莊台 3 台 = 60
+    expect(lastAmounts(settings, [draw(), falseWin(2, 3)])).toEqual([220, 160, -540, 160])
+  })
+
+  it('莊家詐胡不加莊台', () => {
+    expect(lastAmounts(settings, [draw(), falseWin(0, 3)])).toEqual([-480, 160, 160, 160])
   })
 
   it('比照流局：莊家連莊，不換局數', () => {
@@ -270,7 +280,7 @@ describe('詐胡', () => {
     const result = replayOk(withFee(100, 3), [falseWin(1, 0, { topUp: [0, 100, 0, 0] })])
     expect(result.houseFeeTotal).toBe(100)
     expect(result.next.houseFeeCount).toBe(1)
-    expect(result.hands[0].amounts).toEqual([100, -400, 100, 100])
+    expect(result.hands[0].amounts).toEqual([120, -420, 100, 100])
   })
 
   it('莊家詐胡沒有莊台下限；只能一位、不能有放槍者', () => {

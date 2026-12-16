@@ -171,7 +171,7 @@ export function ScoreDialog({
   const tai = single !== null ? Number(draft.tais[single] || 0) : 0
   const pay = settings.baseAmount + tai * settings.taiAmount
   const bonus =
-    draft.result === 'self_draw' && single !== null && single !== dealer
+    (draft.result === 'self_draw' || isFalse) && single !== null && single !== dealer
       ? dealerBonusTai(before.streak) * settings.taiAmount
       : 0
 

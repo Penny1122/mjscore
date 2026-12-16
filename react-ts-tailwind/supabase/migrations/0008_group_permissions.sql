@@ -196,6 +196,13 @@ create policy "group readers" on public.live_game_hands
     where g.id = game_id and g.deleted_at is null and private.can_read(g.group_id)
   ));
 
+-- 明確授權讀取：較新的 Supabase 專案不會自動把 public 的資料表授權給 anon／authenticated，
+-- 沒有這行會整個 permission denied（能讀哪幾筆仍由上面的 RLS 決定）；寫入一律透過 RPC
+grant select on public.records, public.record_players, public.known_players, public.venues,
+  public.live_games, public.live_game_hands to anon, authenticated;
+revoke insert, update, delete, truncate on public.records, public.record_players, public.known_players,
+  public.venues, public.live_games, public.live_game_hands from anon, authenticated;
+
 -- groups、group_members、group_invites 維持不開放，一律透過下面的 RPC
 
 -- ============================================================

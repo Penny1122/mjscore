@@ -19,13 +19,20 @@ export const readMigration = (file: string) => readFileSync(join(MIGRATIONS, fil
  * 建一個模擬 Supabase 的資料庫：anon／authenticated 角色、auth.users 與 auth.uid()，
  * 再依序執行 migration（until：只執行檔名小於它的）；還有編輯密碼（0008 以前）就設定好。
  */
-export async function createDb({ until }: { until?: string } = {}): Promise<PGlite> {
+export async function createDb({
+  until,
+  legacyGrants = false,
+}: {
+  until?: string
+  /** 模擬舊的 Supabase 專案（正式專案）：public 的資料表自動授權給 anon／authenticated */
+  legacyGrants?: boolean
+} = {}): Promise<PGlite> {
   const db = new PGlite({ extensions: { pgcrypto } })
-  // public 資料表預設對 anon／authenticated 開放（migration 再自行收回），和 Supabase 一樣
+  // 較新的 Supabase 專案不會自動授權 public 的資料表給 anon／authenticated，
+  // 這裡也不授權：migration 要自己 grant，否則讀不到（舊專案有自動授權，grant 多做一次沒關係）
   await db.exec(`
     create role anon; create role authenticated; create schema extensions;
     grant usage on schema public to anon, authenticated;
-    alter default privileges in schema public grant all on tables to anon, authenticated;
     create schema auth;
     create table auth.users (
       id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb not null default '{}'
@@ -34,6 +41,9 @@ export async function createDb({ until }: { until?: string } = {}): Promise<PGli
       as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     grant usage on schema auth to anon, authenticated;
   `)
+  if (legacyGrants) {
+    await db.exec(`alter default privileges in schema public grant all on tables to anon, authenticated`)
+  }
   for (const file of migrationFiles().filter((f) => !until || f < until)) {
     await db.exec(readMigration(file))
   }

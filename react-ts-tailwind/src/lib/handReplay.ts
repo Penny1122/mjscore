@@ -194,11 +194,14 @@ export function scoreHand(
       transactions.push({ from: hand.loserSeat!, to: seat, amount: payment(tai), reason: 'discard' })
     }
   } else if (hand.result === 'false_win') {
-    // 詐胡者賠另外三家，每家一份「底＋台數×每台」，不加莊台
+    // 詐胡者賠另外三家，每家一份「底＋台數×每台」；閒家詐胡時賠莊家那份另加莊台（1 ＋ 2 × 連莊），
+    // 莊家詐胡不加
     const { seat: cheater, tai } = hand.wins[0]
+    if (cheater !== state.dealerSeat) bonusTai = dealerBonusTai(state.streak)
     for (let seat = 0; seat < 4; seat++) {
       if (seat !== cheater) {
-        transactions.push({ from: cheater, to: seat, amount: payment(tai), reason: 'false_win' })
+        const extra = seat === state.dealerSeat ? bonusTai : 0
+        transactions.push({ from: cheater, to: seat, amount: payment(tai + extra), reason: 'false_win' })
       }
     }
   }
