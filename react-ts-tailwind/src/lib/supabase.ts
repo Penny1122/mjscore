@@ -4,13 +4,16 @@ import { createApi } from './api'
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY
 
-/** 沒設定 .env.local 時為 null，畫面會提示設定方式 */
-export const api =
+const client =
   url && key
-    ? createApi(
-        createClient(url, key, {
-          // 不做帳號登入，不需要保存 session
-          auth: { persistSession: false, autoRefreshToken: false },
-        }),
-      )
+    ? createClient(url, key, {
+        // Google 登入：session 存在這台裝置、自動更新；登入後從網址取回 session（PKCE）
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
+      })
     : null
+
+/** 沒設定 .env.local 時為 null，畫面會提示設定方式 */
+export const api = client ? createApi(client) : null
+
+/** 帳號登入（牌群功能用）；沒設定 .env.local 時為 null */
+export const auth = client?.auth ?? null

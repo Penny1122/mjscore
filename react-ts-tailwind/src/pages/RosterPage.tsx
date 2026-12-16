@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import type { KnownPlayer, Venue } from '../types'
 import { formatDateTime } from '../lib/format'
 import { NAME_MAX } from '../lib/validation'
@@ -8,6 +8,8 @@ import { RenameDialog } from '../components/RenameDialog'
 export type RosterKind = 'players' | 'venues'
 
 type RosterPageProps = {
+  /** 頁面最下方額外的內容（開發中的 Google 登入測試） */
+  footer?: ReactNode
   players: KnownPlayer[]
   venues: Venue[]
   /** 唯讀時不能新增、刪除 */
@@ -48,6 +50,7 @@ export function RosterPage({
   onForget,
   onRenamePlayer,
   onOpenPlayer,
+  footer,
 }: RosterPageProps) {
   const [kind, setKind] = useState<RosterKind>('players')
   const [name, setName] = useState('')
@@ -218,6 +221,7 @@ export function RosterPage({
           setRenaming(null)
         }}
       />
+      {footer}
     </div>
   )
 }

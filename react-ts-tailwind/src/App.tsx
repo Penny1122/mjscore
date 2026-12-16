@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { GameRecord, GameRecordInput, KnownPlayer, LiveGame, LiveGameInput, LiveHand, Venue } from './types'
-import { api } from './lib/supabase'
+import { api, auth } from './lib/supabase'
+import { useAuth } from './lib/useAuth'
+import { GoogleLoginTest } from './components/GoogleLoginTest'
 import { isPasswordError, toApiError, type Api } from './lib/api'
 import { clearEditPassword, loadEditPassword, saveEditPassword } from './lib/editPassword'
 import { RecordForm } from './components/RecordForm'
@@ -165,6 +167,7 @@ export default function App() {
 }
 
 function ConnectedApp({ api }: { api: Api }) {
+  const authState = useAuth(auth)
   const [password, setPassword] = useState<string | null>(loadEditPassword)
   // 一進來先看總覽
   // 頁面堆疊：最後一個是目前頁面；點進去用 push，返回用 pop，切換分頁就重設
@@ -513,6 +516,7 @@ function ConnectedApp({ api }: { api: Api }) {
             onRenamePlayer={(oldName, newName) =>
               runWrite((pw) => api.renamePlayer(pw, oldName, newName))
             }
+            footer={import.meta.env.DEV ? <GoogleLoginTest state={authState} /> : undefined}
           />
         )
         break
