@@ -376,6 +376,7 @@ function ConnectedApp({ api }: { api: Api }) {
             onSaveHand={(handNo, hand) => runWrite((pw) => api.saveHand(pw, game.id, handNo, hand))}
             onDeleteHand={(handNo) => runWrite((pw) => api.deleteHand(pw, game.id, handNo))}
             onFinish={(input) => void handleFinishLive(game.id, input)}
+            writeError={error}
           />
         ) :<Centered>找不到這場牌局，可能已經結束或被放棄</Centered>
         break

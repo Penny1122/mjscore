@@ -29,6 +29,8 @@ type LivePageProps = {
   onDeleteHand: (handNo: number) => Promise<boolean>
   /** 結束牌局，產生紀錄 */
   onFinish: (input: FinishInput) => void
+  /** 最近一次寫入失敗的訊息 */
+  writeError?: string | null
 }
 
 type Confirming = { kind: 'delete'; index: number } | { kind: 'draw' } | null
@@ -62,7 +64,7 @@ function ToolButton({
 const circle =
   'flex size-20 flex-col items-center justify-center rounded-full border-4 text-center text-sm leading-tight'
 
-export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDeleteHand, onFinish }: LivePageProps) {
+export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDeleteHand, onFinish, writeError }: LivePageProps) {
   const { settings, hands } = game
   const fee = settings.houseFee
   const lastSeats = (hands.at(-1)?.seats ?? game.seats) as Seats
@@ -282,6 +284,7 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
           onSave={(hand) => void saveScored(scoring.index, hand)}
           onCancel={() => setScoring(null)}
           onDelete={scored ? () => setConfirming({ kind: 'delete', index: scoring.index }) : undefined}
+          saveError={writeError}
         />
       )}
 
@@ -293,6 +296,7 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
           busy={busy}
           onClose={() => setShowResult(false)}
           onFinish={onFinish}
+          saveError={writeError}
         />
       )}
 

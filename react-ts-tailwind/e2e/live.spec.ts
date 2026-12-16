@@ -169,7 +169,7 @@ test.describe('逐把計台：開局', () => {
 })
 
 /** 直接放一場還沒記任何一把的牌局：每將抽東 2 次、每次 100，允許多響，阿明起莊 */
-function seedGame(fake: FakeSupabase) {
+function seedGame(fake: FakeSupabase, patch: Partial<FakeSupabase['liveGames'][number]> = {}) {
   fake.liveGames.push({
     id: 'live-seeded',
     date: '2026-12-15',
@@ -186,6 +186,7 @@ function seedGame(fake: FakeSupabase) {
     created_at: '2026-12-15T10:00:00.000Z',
     updated_at: '2026-12-15T10:00:00.000Z',
     live_game_hands: [],
+    ...patch,
   })
 }
 
@@ -476,6 +477,119 @@ test.describe('逐把計台：記一把', () => {
     await expect(page.getByTestId('benched')).toContainText('阿華')
     // 阿華自摸 0 台：阿明（莊）付 120、其餘各 100，扣東錢 100
     await expect(page.getByTestId('benched')).toContainText('+220')
+  })
+})
+
+test.describe('逐把計台：規則', () => {
+  test('截胡、東錢不計入：只能一位胡牌者；莊家連莊台數下限；結束時手填東錢只記錄', async ({ page, fake }) => {
+    seedGame(fake, { allow_multi_win: false, house_fee_mode: 'none', house_fee_amount: null, house_fee_times: null })
+    await openSeededGame(page)
+    await expect(page.getByTestId('house-fee-total')).toHaveCount(0)
+
+    // 第 1 把：小美放槍給莊家阿明，預設帶入莊台 1 台；截胡只能換人，不能雙響
+    let d = await scoreFor(page, '阿明')
+    await expect(d.getByLabel('阿明的台數', { exact: true })).toHaveValue('1')
+    await expect(d.getByRole('button', { name: /雙響/ })).toHaveCount(0)
+    await expect(d.getByRole('button', { name: '換人' })).toBeVisible()
+    await expect(d.getByText('東錢')).toHaveCount(0)
+    await d.getByRole('radiogroup', { name: '放槍人' }).getByRole('radio', { name: '小美' }).click()
+    await d.getByRole('button', { name: '確定' }).click()
+    await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東起連一')
+
+    // 第 2 把：莊家連一再胡，預設 3 台（2 × 連莊 ＋ 1），自摸不加莊
+    d = await scoreFor(page, '阿明')
+    await method(d, '自摸')
+    await expect(d.getByLabel('阿明的台數', { exact: true })).toHaveValue('3')
+    await expect(d.getByTestId('score-formula')).toHaveText('每家付　底 100 ＋ 台 60 ＝ 160')
+    await d.getByRole('button', { name: '確定' }).click()
+    await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東起連二')
+
+    await page.getByRole('button', { name: '統計/結算' }).click()
+    await dialog(page, '本場結果').getByRole('button', { name: '結束牌局…' }).click()
+    const finish = dialog(page, '結束牌局')
+    await finish.getByLabel('東錢金額').fill('300')
+    await finish.getByRole('button', { name: '存成紀錄' }).click()
+    await expect(page.getByRole('heading', { name: '紀錄明細' })).toBeVisible()
+    const record = fake.records.at(-1)!
+    expect(record).toMatchObject({ house_fee: 300, house_fee_in_total: false })
+    expect(record.record_players.map((p) => [p.name, p.score])).toEqual([
+      ['阿明', 600],
+      ['小美', -280],
+      ['老王', -160],
+      ['阿華', -160],
+    ])
+  })
+
+  test('三響：莊家是其中一位胡牌者時連莊，最多三位', async ({ page, fake }) => {
+    seedGame(fake)
+    await openSeededGame(page)
+    const d = await scoreFor(page, '小美')
+    await d.getByRole('radiogroup', { name: '放槍人' }).getByRole('radio', { name: '阿華' }).click()
+    await d.getByRole('button', { name: '＋ 雙響' }).click()
+    await d.getByLabel('選擇胡牌者').getByRole('button', { name: '阿明（莊）' }).click()
+    await expect(d.getByLabel('阿明的台數', { exact: true })).toHaveValue('1')
+    await d.getByRole('button', { name: '＋ 三響' }).click()
+    await d.getByLabel('選擇胡牌者').getByRole('button', { name: '老王' }).click()
+    await expect(d.getByRole('button', { name: /響/ })).toHaveCount(0)
+    await expect(d.getByLabel('這一把金額')).toContainText('-320')
+    await d.getByRole('button', { name: '確定' }).click()
+
+    await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東起連一')
+    await expect(page.getByRole('button', { name: '第 1 把：阿華放槍 → 小美 0 台、阿明 1 台、老王 0 台' })).toBeVisible()
+    expect(fake.liveGames[0].live_game_hands[0]).toMatchObject({ loser_seat: 3, winner_seats: [1, 0, 2], tais: [0, 1, 0] })
+  })
+
+  test('自摸抽東收滿 N 次後不再抽', async ({ page, fake }) => {
+    seedGame(fake)
+    await openSeededGame(page)
+    for (const [k, tai] of [[1, '1'], [2, '3'], [3, '5']] as const) {
+      const d = await scoreFor(page, '阿明')
+      await method(d, '自摸')
+      await expect(d.getByLabel('阿明的台數', { exact: true })).toHaveValue(tai)
+      await expect(d).toContainText(`本將已累積 ${Math.min(k - 1, 2)} / 2 次`)
+      if (k === 3) await expect(d.getByLabel('這一把金額')).not.toContainText('東錢')
+      await d.getByRole('button', { name: '確定' }).click()
+      await expect(page.getByText(`已記 ${k} 把`)).toBeVisible()
+    }
+    await expect(page.getByLabel('牌局狀態')).toContainText('已收 2 / 2 次')
+    await expect(page.getByTestId('house-fee-total')).toContainText('200')
+    await expect(page.getByRole('button', { name: /^第 1 把：/ })).toContainText('東錢 100')
+    await expect(page.getByRole('button', { name: /^第 3 把：/ })).not.toContainText('東錢')
+  })
+
+  test('北底打完進入第 2 將，東錢次數歸 0', async ({ page, fake }) => {
+    // 16 把都是莊家的下家放槍給下下家，莊位每把往下輪；第 1 把小美自摸抽東
+    const seats = ['阿明', '小美', '老王', '阿華']
+    const hands = Array.from({ length: 16 }, (_, i) => {
+      const dealer = i % 4
+      return i === 0
+        ? { hand_no: 1, seats, result: 'self_draw' as const, winner_seats: [1], tais: [0], loser_seat: null, top_up: [0, 0, 0, 0] }
+        : { hand_no: i + 1, seats, result: 'discard' as const, winner_seats: [(dealer + 2) % 4], tais: [0], loser_seat: (dealer + 1) % 4, top_up: [0, 0, 0, 0] }
+    })
+    seedGame(fake, { live_game_hands: hands })
+    await openSeededGame(page)
+    await expect(page.getByTestId('live-position')).toHaveText('第 2 將 東起')
+    await expect(page.getByLabel('牌局狀態')).toContainText('已收 0 / 2 次')
+    await expect(page.getByRole('button', { name: /^第 16 把：/ })).toContainText('第 1 將 北底')
+  })
+
+  test('存檔失敗時對話框留著、顯示錯誤，沒有記進去', async ({ page, fake }) => {
+    seedGame(fake)
+    await openSeededGame(page)
+    await page.route('**/rest/v1/rpc/save_hand', (route) => route.abort('failed'))
+    const d = await scoreFor(page, '小美')
+    await method(d, '自摸')
+    await d.getByRole('button', { name: '確定' }).click()
+    await expect(d.getByRole('alert')).toContainText('存檔失敗：')
+    await expect(d).toBeVisible()
+    expect(fake.liveGames[0].live_game_hands).toHaveLength(0)
+    await expect(page.getByText('還沒有記任何一把')).toBeVisible()
+
+    // 恢復連線後再按一次就存進去
+    await page.unroute('**/rest/v1/rpc/save_hand')
+    await d.getByRole('button', { name: '確定' }).click()
+    await expect(d).toHaveCount(0)
+    await expect(page.getByText('已記 1 把')).toBeVisible()
   })
 })
 

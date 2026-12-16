@@ -28,6 +28,8 @@ type ScoreDialogProps = {
   onSave: (hand: LiveHand) => void
   onCancel: () => void
   onDelete?: () => void
+  /** 存檔失敗的訊息（頁面上方的錯誤會被對話框蓋住，所以這裡也顯示） */
+  saveError?: string | null
 }
 
 const METHODS: { value: HandResultType; label: string }[] = [
@@ -128,9 +130,12 @@ export function ScoreDialog({
   onSave,
   onCancel,
   onDelete,
+  saveError,
 }: ScoreDialogProps) {
   const [draft, setDraft] = useState<HandDraft>(initial)
   const [attempted, setAttempted] = useState(false)
+  /** 按過確定並送出，之後才顯示存檔失敗的訊息 */
+  const [submitted, setSubmitted] = useState(false)
   const [addingWinner, setAddingWinner] = useState(false)
   const perJiang = settings.houseFee.mode === 'per_jiang'
   const [showTopUp, setShowTopUp] = useState(() => initial.topUp.some((v) => v.trim() !== ''))
@@ -173,6 +178,7 @@ export function ScoreDialog({
   const save = () => {
     setAttempted(true)
     if (busy || preview?.ok !== true || !('hand' in built)) return
+    setSubmitted(true)
     onSave(built.hand)
   }
 
@@ -367,6 +373,11 @@ export function ScoreDialog({
                 </div>
               )}
             </div>
+          )}
+          {!error && submitted && saveError && !busy && (
+            <p role="alert" className="mt-2 text-center text-sm text-rose-400">
+              存檔失敗：{saveError}
+            </p>
           )}
           {error && (attempted || preview !== null) && (
             <p role="alert" className="mt-2 text-center text-sm text-rose-400">

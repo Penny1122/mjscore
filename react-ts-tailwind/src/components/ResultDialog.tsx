@@ -13,12 +13,14 @@ type ResultDialogProps = {
   busy: boolean
   onClose: () => void
   onFinish: (input: FinishInput) => void
+  /** 存檔失敗的訊息 */
+  saveError?: string | null
 }
 
 type Tab = 'stats' | 'settle'
 
 /** 本場結果：成績統計、結算（誰付誰），可結束牌局產生紀錄 */
-export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinish }: ResultDialogProps) {
+export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinish, saveError }: ResultDialogProps) {
   const [tab, setTab] = useState<Tab>('stats')
   const [finishing, setFinishing] = useState(false)
   const stats = playerStats(replay)
@@ -27,6 +29,7 @@ export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinis
   const [rounds, setRounds] = useState(() => stats.map((s) => ({ name: s.name, value: String(s.suggestedRounds) })))
   const [houseFee, setHouseFee] = useState('')
   const [attempted, setAttempted] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
   const checked = validateFinish(rounds, houseFee, !perJiang)
 
   if (finishing) {
@@ -48,7 +51,10 @@ export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinis
               disabled={busy}
               onClick={() => {
                 setAttempted(true)
-                if ('input' in checked) onFinish(checked.input)
+                if ('input' in checked) {
+                  setSubmitted(true)
+                  onFinish(checked.input)
+                }
               }}
               className="h-12 flex-[2] rounded-xl bg-cyan-400 font-semibold text-slate-950 active:bg-cyan-300 disabled:opacity-60"
             >
@@ -103,6 +109,11 @@ export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinis
             </>
           )}
         </div>
+        {submitted && saveError && !busy && 'input' in checked && (
+          <p role="alert" className="mt-3 text-sm text-rose-400">
+            存檔失敗：{saveError}
+          </p>
+        )}
         {attempted && 'message' in checked && (
           <p role="alert" className="mt-3 text-sm text-rose-400">
             {checked.message}
