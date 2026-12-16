@@ -7,12 +7,19 @@ import type { PGlite } from '@electric-sql/pglite'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { replayHands } from '../../src/lib/handReplay'
 import type { LiveGameSettings, LiveHand } from '../../src/types'
-import { createDb, PASSWORD } from './db'
+import { createDb, createUser, rpc } from './db'
 
 let db: PGlite
+let groupId: string
+let admin: string
 
 beforeAll(async () => {
   db = await createDb()
+  // 以管理員身分建一個牌群，下面的牌局都開在這一群
+  admin = await createUser(db, 'admin@example.com', '管理員')
+  groupId = (await rpc<{ id: string }>(db, { userId: admin }, `public.create_group('測試群')`)).id
+  // 之後的查詢都帶著管理員的登入身分（auth.uid()）；角色維持超級使用者，方便直接查資料表比對
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [admin])
 }, 60_000)
 
 // ---------- 資料庫操作 ----------
@@ -30,7 +37,7 @@ async function startGame(s: LiveGameSettings, seats: string[]): Promise<string> 
   const { rows } = await db.query<{ r: { id: string } }>(
     `select public.start_live_game($1, '2026-12-15', '測試場', $2, $3, $4, $5::text[], $6, $7, $8, $9) as r`,
     [
-      PASSWORD,
+      groupId,
       s.baseAmount,
       s.taiAmount,
       s.firstDealer,
@@ -54,8 +61,7 @@ async function call(sql: string, params: unknown[]): Promise<DbResult> {
 }
 
 const saveHand = (gameId: string, handNo: number, h: LiveHand) =>
-  call(`select public.save_hand($1, $2, $3, $4::text[], $5, $6::int[], $7::int[], $8, $9::int[]) as r`, [
-    PASSWORD,
+  call(`select public.save_hand($1, $2, $3::text[], $4, $5::int[], $6::int[], $7, $8::int[]) as r`, [
     gameId,
     handNo,
     h.seats,
@@ -67,7 +73,7 @@ const saveHand = (gameId: string, handNo: number, h: LiveHand) =>
   ])
 
 const deleteHand = (gameId: string, handNo: number) =>
-  call(`select public.delete_hand($1, $2, $3) as r`, [PASSWORD, gameId, handNo])
+  call(`select public.delete_hand($1, $2) as r`, [gameId, handNo])
 
 /** 兩邊結果要一樣；回傳前端是否接受 */
 function expectSame(ts: ReturnType<typeof replayHands>, dbResult: DbResult, label: string): boolean {
@@ -265,8 +271,8 @@ describe('隨機牌局：前端與資料庫結果一致', () => {
       if (game % 3 === 0 && hands.length > 0 && ts.ok) {
         const rounds = ts.totals.map((t) => ({ name: t.name, rounds: t.suggestedRounds }))
         const { rows } = await db.query<{ r: { ok: boolean; recordId: string } }>(
-          `select public.finish_live_game($1, $2, $3, $4::jsonb) as r`,
-          [PASSWORD, gameId, 0, JSON.stringify(rounds)],
+          `select public.finish_live_game($1, $2, $3::jsonb) as r`,
+          [gameId, 0, JSON.stringify(rounds)],
         )
         const recordId = rows[0].r.recordId
         const players = await db.query<{ name: string; score: number; rounds: number }>(
@@ -293,16 +299,17 @@ describe('隨機牌局：前端與資料庫結果一致', () => {
 })
 
 describe('放棄牌局', () => {
-  it('放棄後牌局與逐把都讀不到、不能再記，也不會產生紀錄；密碼錯誤不動資料', async () => {
+  it('放棄後牌局與逐把都讀不到、不能再記，也不會產生紀錄；沒登入不動資料', async () => {
     const gameId = await startGame(base, [...SEATS])
     await saveHand(gameId, 1, dr())
     const records = async () => (await db.query<{ n: number }>('select count(*)::int as n from public.records')).rows[0].n
     const before = await records()
 
-    const wrong = await db.query<{ r: { error?: string } }>('select public.abandon_live_game($1, $2) as r', ['wrong', gameId])
-    expect(wrong.rows[0].r.error).toBe('invalid_password')
+    const anon = await rpc<{ error?: string }>(db, { userId: null }, 'public.abandon_live_game($1)', [gameId])
+    expect(anon.error).toBe('not_signed_in')
+    await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [admin])
 
-    const res = await db.query<{ r: { ok: boolean } }>('select public.abandon_live_game($1, $2) as r', [PASSWORD, gameId])
+    const res = await db.query<{ r: { ok: boolean } }>('select public.abandon_live_game($1) as r', [gameId])
     expect(res.rows[0].r).toEqual({ ok: true })
     const { rows } = await db.query<{ status: string; deleted: boolean }>(
       'select status, deleted_at is not null as deleted from public.live_games where id = $1',
@@ -311,8 +318,8 @@ describe('放棄牌局', () => {
     expect(rows[0]).toEqual({ status: 'abandoned', deleted: true })
     expect(await records()).toBe(before)
 
-    // 唯讀（anon）看不到這場和它的逐把
-    await db.exec('set role anon')
+    // 連管理員（登入、是成員）也看不到這場和它的逐把
+    await db.exec('set role authenticated')
     try {
       const games = await db.query('select id from public.live_games where id = $1', [gameId])
       const hands = await db.query('select id from public.live_game_hands where game_id = $1', [gameId])

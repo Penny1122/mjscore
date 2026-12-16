@@ -17,7 +17,7 @@ export const readMigration = (file: string) => readFileSync(join(MIGRATIONS, fil
 
 /**
  * 建一個模擬 Supabase 的資料庫：anon／authenticated 角色、auth.users 與 auth.uid()，
- * 再依序執行 migration（until：只執行檔名小於它的）；最後設定編輯密碼。
+ * 再依序執行 migration（until：只執行檔名小於它的）；還有編輯密碼（0008 以前）就設定好。
  */
 export async function createDb({ until }: { until?: string } = {}): Promise<PGlite> {
   const db = new PGlite({ extensions: { pgcrypto } })
@@ -27,7 +27,9 @@ export async function createDb({ until }: { until?: string } = {}): Promise<PGli
     grant usage on schema public to anon, authenticated;
     alter default privileges in schema public grant all on tables to anon, authenticated;
     create schema auth;
-    create table auth.users (id uuid primary key default gen_random_uuid(), email text);
+    create table auth.users (
+      id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb not null default '{}'
+    );
     create function auth.uid() returns uuid language sql stable
       as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     grant usage on schema auth to anon, authenticated;
@@ -35,9 +37,53 @@ export async function createDb({ until }: { until?: string } = {}): Promise<PGli
   for (const file of migrationFiles().filter((f) => !until || f < until)) {
     await db.exec(readMigration(file))
   }
-  await db.query(
-    `insert into private.settings (password_hash) values (extensions.crypt($1, extensions.gen_salt('bf', 4)))`,
-    [PASSWORD],
-  )
+  const { rows } = await db.query<{ exists: boolean }>(`select to_regclass('private.settings') is not null as exists`)
+  if (rows[0].exists) {
+    await db.query(
+      `insert into private.settings (password_hash) values (extensions.crypt($1, extensions.gen_salt('bf', 4)))`,
+      [PASSWORD],
+    )
+  }
   return db
+}
+
+/** 建一個 Google 帳號（auth.users），回傳 id */
+export async function createUser(db: PGlite, email: string, name?: string): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(
+    `insert into auth.users (email, raw_user_meta_data) values ($1, $2::jsonb) returning id`,
+    [email, JSON.stringify(name ? { full_name: name } : {})],
+  )
+  return rows[0].id
+}
+
+/**
+ * 模擬一個請求：userId 為 null 是沒登入（anon），否則是登入的帳號（authenticated）；
+ * shareToken 會放進 x-share-token 標頭。結束後回到測試用的超級使用者。
+ */
+export async function asRequest<T>(
+  db: PGlite,
+  who: { userId: string | null; shareToken?: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false), set_config('request.headers', $2, false)`, [
+    who.userId ?? '',
+    JSON.stringify(who.shareToken ? { 'x-share-token': who.shareToken } : {}),
+  ])
+  await db.exec(`set role ${who.userId ? 'authenticated' : 'anon'}`)
+  try {
+    return await fn()
+  } finally {
+    await db.exec(`reset role`)
+    await db.query(`select set_config('request.jwt.claim.sub', '', false), set_config('request.headers', '', false)`)
+  }
+}
+
+/** 以某個身分呼叫 RPC，回傳它的 jsonb 結果 */
+export async function rpc<T = Record<string, unknown>>(
+  db: PGlite,
+  who: { userId: string | null; shareToken?: string },
+  sql: string,
+  params: unknown[] = [],
+): Promise<T> {
+  return asRequest(db, who, async () => (await db.query<{ r: T }>(`select ${sql} as r`, params)).rows[0].r)
 }

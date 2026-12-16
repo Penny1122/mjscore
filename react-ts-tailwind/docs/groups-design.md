@@ -195,7 +195,20 @@ create table public.group_invites (
 4. 舊的 RPC 不帶 `group_id`，所以四張表的 `group_id` 暫時預設為樹兔姆聯盟。
 5. `known_players`、`venues` 的主鍵先維持 `name`（舊 RPC 用 `on conflict (name)`）。三張新表開 RLS，但先不開放任何讀寫。
 
-**第二步（18.3）**：換成依登入與角色檢查的新 RPC、改 RLS，`known_players`、`venues` 主鍵改成 `(group_id, name)`，拿掉 `group_id` 預設值。
+**第二步 `0008_group_permissions.sql`（權限）**：換成依登入與角色檢查的新 RPC、改 RLS，`known_players`、`venues` 主鍵改成 `(group_id, name)`，拿掉 `group_id` 預設值，刪掉編輯密碼（`private.settings`、`private.password_attempts`、`check_password`）。執行後舊畫面就不能用，所以要和新前端一起上線。
+
+錯誤回應：權限類回傳 `{"error": code}`，代碼有 `not_signed_in`、`forbidden`、`group_not_found`、`invite_invalid`、`share_link_invalid`、`last_admin`、`invalid_name`、`invalid_role`、`name_conflict`、`member_not_found`；資料內容類照舊 raise（`invalid_record: …` 等）。
+
+對外 RPC 一覽（第一個參數多是牌群 id，取代原本的密碼）：
+
+| 類別 | RPC |
+| --- | --- |
+| 紀錄 | `save_record(group, record, date, venue, house_fee, in_total, players)`、`delete_record(record)` |
+| 名單 | `add_player`、`forget_player`、`add_venue`、`forget_venue`、`rename_player`（都是 `(group, …)`） |
+| 逐把牌局 | `start_live_game(group, …)`、`save_hand(game, …)`、`delete_hand(game, hand_no)`、`finish_live_game(game, house_fee, rounds)`、`abandon_live_game(game)` |
+| 牌群 | `create_group`、`my_groups`、`get_shared_group(token)`、`get_group_settings`、`rename_group`、`set_share_link` |
+| 成員 | `list_members`、`set_member_role`、`remove_member` |
+| 邀請 | `create_invite`、`list_invites`、`revoke_invite`、`get_invite(token)`、`accept_invite(token)` |
 
 搬完之前和之後，紀錄內容都不變；總覽、稱號、個人頁的算法也不變，只是改成只算目前牌群的資料。
 
