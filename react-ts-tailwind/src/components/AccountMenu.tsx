@@ -23,12 +23,23 @@ type AccountMenuProps = {
   currentGroupId: string | null
   onSwitch: (groupId: string) => void
   onCreate: () => void
+  /** 打開目前牌群的成員與設定；不在牌群裡時沒有 */
+  onOpenGroup?: () => void
   onSignOut: () => void
   onClose: () => void
 }
 
 /** 帳號與牌群：切換牌群、建立牌群、登出 */
-export function AccountMenu({ user, groups, currentGroupId, onSwitch, onCreate, onSignOut, onClose }: AccountMenuProps) {
+export function AccountMenu({
+  user,
+  groups,
+  currentGroupId,
+  onSwitch,
+  onCreate,
+  onOpenGroup,
+  onSignOut,
+  onClose,
+}: AccountMenuProps) {
   return (
     <Sheet
       title="帳號與牌群"
@@ -59,6 +70,17 @@ export function AccountMenu({ user, groups, currentGroupId, onSwitch, onCreate, 
             登出
           </button>
         </div>
+
+        {onOpenGroup && (
+          <button
+            type="button"
+            onClick={onOpenGroup}
+            className="flex h-12 w-full items-center justify-between rounded-xl bg-cyan-400/10 px-3 text-cyan-100 active:bg-cyan-400/20"
+          >
+            <span>牌群成員與設定</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
 
         <section aria-label="我的牌群" className="space-y-2">
           <h3 className="text-sm text-slate-400">我的牌群</h3>

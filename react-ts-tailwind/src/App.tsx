@@ -10,6 +10,7 @@ import { AccountMenu, Avatar } from './components/AccountMenu'
 import { LoginPage } from './pages/LoginPage'
 import { JoinPage } from './pages/JoinPage'
 import { CreateGroupPage } from './pages/CreateGroupPage'
+import { GroupPage } from './pages/GroupPage'
 import { RecordForm } from './components/RecordForm'
 import { HistoryPage } from './pages/HistoryPage'
 import { DetailPage } from './pages/DetailPage'
@@ -32,6 +33,7 @@ type View =
   | { name: 'detail'; id: string }
   | { name: 'edit'; id: string }
   | { name: 'player'; player: string }
+  | { name: 'group' }
 
 type Tab = 'overview' | 'new' | 'history' | 'roster'
 
@@ -66,6 +68,7 @@ const TITLES: Record<View['name'], string> = {
   detail: '紀錄明細',
   edit: '編輯紀錄',
   player: '牌咖',
+  group: '牌群成員與設定',
 }
 
 /** 一般成員以上才能進入的頁面 */
@@ -74,7 +77,7 @@ const EDIT_ONLY = new Set<View['name']>(['new', 'edit'])
 /** 底部導覽亮哪一個：看這一串頁面是從哪個分頁開始的 */
 function activeTab(root: View): Tab {
   if (root.name === 'detail' || root.name === 'edit') return 'history'
-  if (root.name === 'player' || root.name === 'live') return 'overview'
+  if (root.name === 'player' || root.name === 'live' || root.name === 'group') return 'overview'
   return root.name
 }
 
@@ -82,7 +85,7 @@ function activeTab(root: View): Tab {
 function fallbackBack(view: View): View | undefined {
   if (view.name === 'detail') return { name: 'history' }
   if (view.name === 'edit') return { name: 'detail', id: view.id }
-  if (view.name === 'player' || view.name === 'live') {
+  if (view.name === 'player' || view.name === 'live' || view.name === 'group') {
     return { name: 'overview' }
   }
   return undefined
@@ -201,6 +204,10 @@ type Account = {
   onCreate: () => void
   onSignIn: () => Promise<string | null>
   onSignOut: () => void
+  /** 重新讀取我的牌群（改名、改角色、退出後） */
+  refreshGroups: () => Promise<void>
+  /** 回首頁（退出牌群後） */
+  onHome: () => void
 }
 
 /** 依網址決定畫面：登入、加入牌群、看板連結、牌群 */
@@ -257,6 +264,10 @@ function Root({ api }: { api: Api }) {
     onCreate: () => setCreating(true),
     onSignIn: authState.signInWithGoogle,
     onSignOut: () => void signOut(),
+    refreshGroups: async () => {
+      if (user) await loadGroups(user.id)
+    },
+    onHome: () => goTo({ name: 'home' }, { replace: true }),
   }
 
   if (authState.loading) return <FullPage><Centered>載入中…</Centered></FullPage>
@@ -715,6 +726,20 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
           />
         )
         break
+      case 'group':
+        content = role ? (
+          <GroupPage
+            api={api}
+            groupId={groupId}
+            groupName={group.name}
+            role={role}
+            onGroupsChanged={account.refreshGroups}
+            onLeft={account.onHome}
+          />
+        ) : (
+          <NoPermission signedIn={account.user !== null} onSignIn={() => void account.onSignIn()} />
+        )
+        break
       case 'roster':
         content = (
           <RosterPage
@@ -879,6 +904,14 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
             setMenuOpen(false)
             account.onCreate()
           }}
+          onOpenGroup={
+            role
+              ? () => {
+                  setMenuOpen(false)
+                  push({ name: 'group' })
+                }
+              : undefined
+          }
           onSignOut={() => {
             setMenuOpen(false)
             account.onSignOut()

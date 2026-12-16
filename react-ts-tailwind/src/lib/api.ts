@@ -72,6 +72,29 @@ export type GroupRole = 'admin' | 'member' | 'viewer'
 /** 我加入的牌群 */
 export type MyGroup = { id: string; name: string; role: GroupRole }
 
+/** 牌群成員（email 只有管理員看得到） */
+export type GroupMember = {
+  userId: string
+  name: string
+  email: string | null
+  avatarUrl: string | null
+  role: GroupRole
+  joinedAt: string
+  isMe: boolean
+}
+
+/** 還有效的邀請連結 */
+export type GroupInvite = {
+  id: string
+  token: string
+  role: GroupRole
+  expiresAt: string
+  useCount: number
+}
+
+/** 牌群設定（管理員） */
+export type GroupSettings = { name: string; shareToken: string | null }
+
 /** 邀請連結的資訊（加入頁顯示用） */
 export type InviteInfo = {
   groupId: string
@@ -427,6 +450,67 @@ export function createApi(client: SupabaseClient) {
     async acceptInvite(token: string): Promise<{ groupId: string; role: GroupRole; joined: boolean }> {
       const data = await rpc('accept_invite', { p_token: token })
       return { groupId: String(data.groupId), role: data.role as GroupRole, joined: Boolean(data.joined) }
+    },
+
+    // ---------- 牌群設定與成員 ----------
+
+    async getGroupSettings(groupId: string): Promise<GroupSettings> {
+      const data = await rpc('get_group_settings', { p_group_id: groupId })
+      return { name: String(data.name), shareToken: (data.shareToken as string | null) ?? null }
+    },
+
+    async renameGroup(groupId: string, name: string): Promise<void> {
+      await rpc('rename_group', { p_group_id: groupId, p_name: name })
+    },
+
+    /** 開啟（每次都換新字串，舊連結失效）或關閉看板連結；回傳新的字串，關閉為 null */
+    async setShareLink(groupId: string, enabled: boolean): Promise<string | null> {
+      const data = await rpc('set_share_link', { p_group_id: groupId, p_enabled: enabled })
+      return (data.shareToken as string | null) ?? null
+    },
+
+    async listMembers(groupId: string): Promise<GroupMember[]> {
+      const data = await rpc('list_members', { p_group_id: groupId })
+      return ((data.members as GroupMember[] | null) ?? []).map((m) => ({
+        ...m,
+        email: m.email ?? null,
+        avatarUrl: m.avatarUrl ?? null,
+      }))
+    },
+
+    async setMemberRole(groupId: string, userId: string, role: GroupRole): Promise<void> {
+      await rpc('set_member_role', { p_group_id: groupId, p_user_id: userId, p_role: role })
+    },
+
+    /** 移除成員；userId 是自己時是退出牌群 */
+    async removeMember(groupId: string, userId: string): Promise<void> {
+      await rpc('remove_member', { p_group_id: groupId, p_user_id: userId })
+    },
+
+    async createInvite(groupId: string, role: GroupRole): Promise<GroupInvite> {
+      const data = await rpc('create_invite', { p_group_id: groupId, p_role: role })
+      return {
+        id: String(data.id),
+        token: String(data.token),
+        role: data.role as GroupRole,
+        expiresAt: String(data.expiresAt),
+        useCount: 0,
+      }
+    },
+
+    async listInvites(groupId: string): Promise<GroupInvite[]> {
+      const data = await rpc('list_invites', { p_group_id: groupId })
+      return (data.invites as GroupInvite[]).map((i) => ({
+        id: i.id,
+        token: i.token,
+        role: i.role,
+        expiresAt: i.expiresAt,
+        useCount: i.useCount ?? 0,
+      }))
+    },
+
+    async revokeInvite(inviteId: string): Promise<void> {
+      await rpc('revoke_invite', { p_invite_id: inviteId })
     },
   }
 }

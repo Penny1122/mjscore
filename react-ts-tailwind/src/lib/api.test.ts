@@ -351,3 +351,61 @@ describe('牌群', () => {
     await expect(createApi(client).getInvite('x')).rejects.toMatchObject({ code: 'invite_invalid' })
   })
 })
+
+describe('牌群設定與成員', () => {
+  it('成員名單：沒有 email 的補 null', async () => {
+    const members = [{ userId: 'u1', name: 'A', role: 'admin', joinedAt: 't', isMe: true }]
+    const { client, rpc } = fakeClient({ rpc: { data: { ok: true, members }, error: null } })
+    expect(await createApi(client).listMembers('g1')).toEqual([
+      { userId: 'u1', name: 'A', email: null, avatarUrl: null, role: 'admin', joinedAt: 't', isMe: true },
+    ])
+    expect(rpc).toHaveBeenCalledWith('list_members', { p_group_id: 'g1' })
+  })
+
+  it('改角色、移除成員送出參數', async () => {
+    const { client, rpc } = fakeClient({})
+    await createApi(client).setMemberRole('g1', 'u2', 'viewer')
+    expect(rpc).toHaveBeenCalledWith('set_member_role', { p_group_id: 'g1', p_user_id: 'u2', p_role: 'viewer' })
+    await createApi(client).removeMember('g1', 'u2')
+    expect(rpc).toHaveBeenCalledWith('remove_member', { p_group_id: 'g1', p_user_id: 'u2' })
+  })
+
+  it('最後一位管理員', async () => {
+    const { client } = fakeClient({ rpc: { data: { error: 'last_admin' }, error: null } })
+    await expect(createApi(client).removeMember('g1', 'u1')).rejects.toMatchObject({
+      code: 'last_admin',
+      message: '牌群至少要有一位管理員',
+    })
+  })
+
+  it('建立、列出、作廢邀請', async () => {
+    const created = fakeClient({ rpc: { data: { ok: true, id: 'i1', token: 't1', role: 'member', expiresAt: 'e' }, error: null } })
+    expect(await createApi(created.client).createInvite('g1', 'member')).toEqual({
+      id: 'i1', token: 't1', role: 'member', expiresAt: 'e', useCount: 0,
+    })
+    expect(created.rpc).toHaveBeenCalledWith('create_invite', { p_group_id: 'g1', p_role: 'member' })
+
+    const invites = [{ id: 'i1', token: 't1', role: 'viewer', createdAt: 'c', expiresAt: 'e', useCount: 2 }]
+    const listed = fakeClient({ rpc: { data: { ok: true, invites }, error: null } })
+    expect(await createApi(listed.client).listInvites('g1')).toEqual([
+      { id: 'i1', token: 't1', role: 'viewer', expiresAt: 'e', useCount: 2 },
+    ])
+
+    const revoked = fakeClient({})
+    await createApi(revoked.client).revokeInvite('i1')
+    expect(revoked.rpc).toHaveBeenCalledWith('revoke_invite', { p_invite_id: 'i1' })
+  })
+
+  it('牌群設定、改名、看板連結', async () => {
+    const settings = fakeClient({ rpc: { data: { ok: true, name: '群', shareToken: null }, error: null } })
+    expect(await createApi(settings.client).getGroupSettings('g1')).toEqual({ name: '群', shareToken: null })
+
+    const renamed = fakeClient({})
+    await createApi(renamed.client).renameGroup('g1', '新名')
+    expect(renamed.rpc).toHaveBeenCalledWith('rename_group', { p_group_id: 'g1', p_name: '新名' })
+
+    const share = fakeClient({ rpc: { data: { ok: true, shareToken: 'abc' }, error: null } })
+    expect(await createApi(share.client).setShareLink('g1', true)).toBe('abc')
+    expect(share.rpc).toHaveBeenCalledWith('set_share_link', { p_group_id: 'g1', p_enabled: true })
+  })
+})

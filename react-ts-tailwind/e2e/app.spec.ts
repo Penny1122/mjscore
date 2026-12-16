@@ -793,6 +793,119 @@ test('稱號超過 4 個時收成 +N，可以展開與收合', async ({ page, fa
   await expect(top.getByTestId('title')).toHaveCount(4)
 })
 
+test.describe('牌群成員與設定', () => {
+  async function openGroupPage(page: Page) {
+    await page.goto('/')
+    await page.getByRole('button', { name: '帳號與牌群' }).click()
+    await page.getByRole('button', { name: '牌群成員與設定' }).click()
+    await expect(page.getByRole('heading', { name: '牌群成員與設定' })).toBeVisible()
+  }
+  const confirmWith = (page: Page, label: string) =>
+    page.getByRole('alertdialog').getByRole('button', { name: label }).click()
+
+  test('管理員：看到成員與 email，改角色、移除成員', async ({ page, fake }) => {
+    await openGroupPage(page)
+    await expect(page.getByTestId('member')).toHaveCount(3)
+    await expect(page.getByTestId('member').first()).toContainText('管理員小明（你）')
+    await expect(page.getByTestId('member').first()).toContainText('admin@example.com')
+
+    await page.getByLabel('唯讀老王的角色').selectOption('member')
+    await expect(page.getByRole('status')).toContainText('已把 唯讀老王 改成一般成員')
+    expect(fake.members.find((m) => m.user_id === VIEWER)?.role).toBe('member')
+
+    await page.getByRole('button', { name: '移除 成員小美' }).click()
+    await confirmWith(page, '移除')
+    await expect(page.getByTestId('member')).toHaveCount(2)
+    expect(fake.members.some((m) => m.user_id === MEMBER)).toBe(false)
+  })
+
+  test('唯一的管理員不能把自己降級或退出', async ({ page, fake }) => {
+    await openGroupPage(page)
+    await page.getByLabel('管理員小明的角色').selectOption('viewer')
+    await confirmWith(page, '改角色')
+    await expect(page.getByRole('alert')).toContainText('牌群至少要有一位管理員')
+    await expect(page.getByLabel('管理員小明的角色')).toHaveValue('admin')
+
+    await page.getByRole('button', { name: '退出牌群' }).click()
+    await expect(page.getByRole('alertdialog')).toContainText('你是唯一的管理員')
+    await confirmWith(page, '退出')
+    await expect(page.getByRole('alert')).toContainText('牌群至少要有一位管理員')
+    expect(fake.members.find((m) => m.user_id === ADMIN)?.role).toBe('admin')
+  })
+
+  test('邀請：選角色產生連結、列出、作廢', async ({ page, fake }) => {
+    await openGroupPage(page)
+    await page.getByRole('radiogroup', { name: '邀請的角色' }).getByRole('radio', { name: /^唯讀成員/ }).click()
+    await page.getByRole('button', { name: '產生唯讀成員邀請連結' }).click()
+    const link = page.getByLabel('新的邀請連結')
+    await expect(link).toContainText('/join/')
+    const invite = fake.invites.at(-1)!
+    expect(invite.role).toBe('viewer')
+    await expect(link).toHaveText(`http://localhost:5199/join/${invite.token}`)
+    await expect(page.getByTestId('invite')).toHaveCount(1)
+    await expect(page.getByTestId('invite')).toContainText('唯讀成員')
+
+    await page.getByTestId('invite').getByRole('button', { name: '作廢' }).click()
+    await confirmWith(page, '作廢')
+    await expect(page.getByTestId('invite')).toHaveCount(0)
+    await expect(page.getByLabel('新的邀請連結')).toHaveCount(0)
+    expect(invite.revoked).toBe(true)
+  })
+
+  test('改牌群名稱，頁首與選單跟著變', async ({ page, fake }) => {
+    await openGroupPage(page)
+    await page.getByRole('textbox', { name: '牌群名稱' }).fill('樹兔姆聯盟 2')
+    await page.getByRole('button', { name: '儲存' }).click()
+    await expect(page.getByRole('status')).toContainText('已更新牌群名稱')
+    expect(fake.groups[0].name).toBe('樹兔姆聯盟 2')
+    await page.getByRole('button', { name: '返回' }).click()
+    await expect(page.getByTestId('group-name')).toHaveText('樹兔姆聯盟 2')
+  })
+
+  test('看板連結：關閉後舊連結失效，重新開啟是新的連結', async ({ page, fake, browser }) => {
+    await openGroupPage(page)
+    await expect(page.getByLabel('看板連結網址')).toHaveText(`http://localhost:5199/s/${SHARE_TOKEN}`)
+    await page.getByRole('button', { name: '關閉連結' }).click()
+    await confirmWith(page, '關閉')
+    await expect(page.getByRole('button', { name: '開啟看板連結' })).toBeVisible()
+    expect(fake.groups[0].share_token).toBeNull()
+
+    await page.getByRole('button', { name: '開啟看板連結' }).click()
+    const token = fake.groups[0].share_token!
+    expect(token).not.toBe(SHARE_TOKEN)
+    await expect(page.getByLabel('看板連結網址')).toHaveText(`http://localhost:5199/s/${token}`)
+
+    const other = await browser.newContext()
+    await fake.attach(other)
+    const viewer = await other.newPage()
+    await viewer.goto(`/s/${SHARE_TOKEN}`)
+    await expect(viewer.getByRole('alert')).toContainText('看板連結無效或已關閉')
+    await viewer.goto(`/s/${token}`)
+    await expect(viewer.getByTestId('group-name')).toHaveText(GROUP_NAME)
+    await other.close()
+  })
+
+  test.describe('一般成員', () => {
+    test.use({ signedInAs: MEMBER })
+
+    test('只看得到成員名單（沒有 email），可以退出牌群', async ({ page, fake }) => {
+      await openGroupPage(page)
+      await expect(page.getByTestId('member')).toHaveCount(3)
+      await expect(page.getByTestId('member').first()).not.toContainText('@')
+      await expect(page.getByLabel(/的角色$/)).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^移除/ })).toHaveCount(0)
+      await expect(page.getByRole('radiogroup', { name: '邀請的角色' })).toHaveCount(0)
+      await expect(page.getByLabel('看板連結網址')).toHaveCount(0)
+
+      await page.getByRole('button', { name: '退出牌群' }).click()
+      await confirmWith(page, '退出')
+      // 沒有其他牌群：回到建立牌群
+      await expect(page.getByText('你還沒有加入任何牌群')).toBeVisible()
+      expect(fake.members.some((m) => m.user_id === MEMBER)).toBe(false)
+    })
+  })
+})
+
 /** 一筆四人紀錄，第一位是 winner */
 function seedRecord(id: string, winner: string) {
   return {

@@ -86,7 +86,16 @@ export type LiveGameRow = {
 
 type FakeUser = { id: string; email: string; name: string }
 type Member = { group_id: string; user_id: string; role: Role; joined_at: string }
-type Invite = { id: string; group_id: string; token: string; role: Role; expires_at: string; revoked: boolean }
+type Invite = {
+  id: string
+  group_id: string
+  token: string
+  role: Role
+  created_at: string
+  expires_at: string
+  revoked: boolean
+  use_count: number
+}
 type GroupRow = { id: string; name: string; share_token: string | null }
 
 /** 誰在送請求：登入的帳號（Authorization 的假 JWT）與看板連結（x-share-token） */
@@ -158,8 +167,10 @@ export class FakeSupabase {
       group_id: groupId,
       token,
       role,
+      created_at: this.now(),
       expires_at: expired ? '2020-01-01T00:00:00Z' : FAR_FUTURE,
       revoked: false,
+      use_count: 0,
     })
     return token
   }
@@ -608,7 +619,111 @@ export class FakeSupabase {
         }
         if (current) return { ok: true, groupId: i.group_id, role: current, joined: false }
         this.members.push({ group_id: i.group_id, user_id: c.userId!, role: i.role, joined_at: this.now() })
+        i.use_count++
         return { ok: true, groupId: i.group_id, role: i.role, joined: true }
+      }
+
+      // ---------- 牌群設定（管理員） ----------
+      case 'get_group_settings': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
+        const g = this.groups.find((x) => x.id === groupId)!
+        return { ok: true, name: g.name, shareToken: g.share_token }
+      }
+
+      case 'rename_group': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
+        const name = String(a.p_name ?? '').trim()
+        if (!name || name.length > 30) return { error: 'invalid_name' }
+        this.groups.find((x) => x.id === groupId)!.name = name
+        return { ok: true }
+      }
+
+      case 'set_share_link': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
+        const token = a.p_enabled ? `share-${this.seq++}` : null
+        this.groups.find((x) => x.id === groupId)!.share_token = token
+        return { ok: true, shareToken: token }
+      }
+
+      // ---------- 成員 ----------
+      case 'list_members': {
+        const error = this.checkRole(c, groupId, ['admin', 'member', 'viewer'])
+        if (error) return { error }
+        const admin = this.roleOf(c, groupId) === 'admin'
+        const members = this.members
+          .filter((m) => m.group_id === groupId)
+          .sort((x, y) => x.joined_at.localeCompare(y.joined_at))
+          .map((m) => {
+            const u = this.users.find((x) => x.id === m.user_id)!
+            return {
+              userId: u.id,
+              name: u.name,
+              email: admin ? u.email : null,
+              avatarUrl: null,
+              role: m.role,
+              joinedAt: m.joined_at,
+              isMe: u.id === c.userId,
+            }
+          })
+        return { ok: true, members }
+      }
+
+      case 'set_member_role':
+      case 'remove_member': {
+        const self = fn === 'remove_member' && a.p_user_id === c.userId
+        const error = this.checkRole(c, groupId, self ? ['admin', 'member', 'viewer'] : ['admin'])
+        if (error) return { error }
+        const role = a.p_role as Role
+        if (fn === 'set_member_role' && !['admin', 'member', 'viewer'].includes(role)) return { error: 'invalid_role' }
+        const target = this.members.find((m) => m.group_id === groupId && m.user_id === a.p_user_id)
+        if (!target) return { error: 'member_not_found' }
+        const lastAdmin =
+          target.role === 'admin' && this.members.filter((m) => m.group_id === groupId && m.role === 'admin').length === 1
+        if (lastAdmin && (fn === 'remove_member' || role !== 'admin')) return { error: 'last_admin' }
+        if (fn === 'set_member_role') target.role = role
+        else this.members = this.members.filter((m) => m !== target)
+        return { ok: true }
+      }
+
+      // ---------- 邀請 ----------
+      case 'create_invite': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
+        const role = a.p_role as Role
+        if (!['admin', 'member', 'viewer'].includes(role)) return { error: 'invalid_role' }
+        const token = this.addInvite(role, groupId!)
+        const i = this.invites.find((x) => x.token === token)!
+        return { ok: true, id: i.id, token, role, expiresAt: i.expires_at }
+      }
+
+      case 'list_invites': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
+        const invites = this.invites
+          .filter((i) => i.group_id === groupId && !i.revoked && i.expires_at > '2026-12-31')
+          .sort((x, y) => y.created_at.localeCompare(x.created_at))
+          .map((i) => ({
+            id: i.id,
+            token: i.token,
+            role: i.role,
+            createdAt: i.created_at,
+            expiresAt: i.expires_at,
+            useCount: i.use_count,
+          }))
+        return { ok: true, invites }
+      }
+
+      case 'revoke_invite': {
+        if (!c.userId) return { error: 'not_signed_in' }
+        const i = this.invites.find((x) => x.id === a.p_invite_id)
+        if (!i) return { error: 'invite_invalid' }
+        const error = this.checkRole(c, i.group_id, ['admin'])
+        if (error) return { error }
+        i.revoked = true
+        return { ok: true }
       }
     }
     return { error: 'unknown' }
