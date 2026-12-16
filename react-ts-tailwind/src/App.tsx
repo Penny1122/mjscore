@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { GameRecord, GameRecordInput, KnownPlayer, LiveGame, LiveGameInput, Venue } from './types'
+import type { GameRecord, GameRecordInput, KnownPlayer, LiveGame, LiveGameInput, LiveHand, Venue } from './types'
 import { api } from './lib/supabase'
 import { isPasswordError, toApiError, type Api } from './lib/api'
 import { clearEditPassword, loadEditPassword, saveEditPassword } from './lib/editPassword'
@@ -186,10 +186,18 @@ function ConnectedApp({ api }: { api: Api }) {
   /** 紀錄明細的逐把明細：讀產生這筆紀錄的牌局 */
   const loadLiveGame = useCallback((recordId: string) => api.fetchLiveGameByRecord(recordId), [api])
 
+  /** 逐把牌局每次重新抓的編號：只採用最新一次的回應 */
+  const liveFetchSeq = useRef(0)
   const refresh = useCallback(async () => {
     try {
       // 逐把牌局另外抓：讀不到也不影響原本的紀錄功能
-      const live = api.fetchLiveGames().then(setLiveGames, () => undefined)
+      const seq = ++liveFetchSeq.current
+      const live = api.fetchLiveGames().then(
+        (games) => {
+          if (seq === liveFetchSeq.current) setLiveGames(games)
+        },
+        () => undefined,
+      )
       const [r, k, v] = await Promise.all([
         api.fetchRecords(),
         api.fetchKnownPlayers(),
@@ -254,7 +262,26 @@ function ConnectedApp({ api }: { api: Api }) {
   }
 
   /** 執行寫入，完成後重新載入。密碼失效時回到唯讀 */
-  const runWrite = async (action: (password: string) => Promise<void>): Promise<boolean> => {
+  /** 逐把牌局另外重新抓（不等，畫面先用本機算好的結果） */
+  const refreshLive = useCallback(() => {
+    // 連續記好幾把時，只採用最後一次的結果，舊的回應晚到不會蓋掉剛記的一把
+    const seq = ++liveFetchSeq.current
+    api.fetchLiveGames().then(
+      (games) => {
+        if (seq === liveFetchSeq.current) setLiveGames(games)
+      },
+      () => undefined,
+    )
+  }, [api])
+
+  /**
+   * 寫入。預設寫完等全部資料重新載入；記一把／刪一把只動到逐把牌局，
+   * 傳 onlyLive：寫完就結束，牌局在背景重新抓，不用等紀錄、名單那些
+   */
+  const runWrite = async (
+    action: (password: string) => Promise<void>,
+    { onlyLive = false }: { onlyLive?: boolean } = {},
+  ): Promise<boolean> => {
     if (!password || busy) return false
     setBusy(true)
     setError(null)
@@ -271,10 +298,15 @@ function ConnectedApp({ api }: { api: Api }) {
       }
       return false
     } finally {
-      await refresh()
+      if (onlyLive) refreshLive()
+      else await refresh()
       setBusy(false)
     }
   }
+
+  /** 記一把／刪一把成功後，先把結果放進本機的牌局，畫面立刻更新 */
+  const updateLiveHands = (gameId: string, change: (hands: LiveHand[]) => LiveHand[]) =>
+    setLiveGames((games) => games.map((g) => (g.id === gameId ? { ...g, hands: change(g.hands) } : g)))
 
   const handleUnlock = async (input: string): Promise<string | null> => {
     try {
@@ -401,8 +433,24 @@ function ConnectedApp({ api }: { api: Api }) {
             canEdit={canEdit}
             busy={busy}
             knownPlayers={knownPlayers}
-            onSaveHand={(handNo, hand) => runWrite((pw) => api.saveHand(pw, game.id, handNo, hand))}
-            onDeleteHand={(handNo) => runWrite((pw) => api.deleteHand(pw, game.id, handNo))}
+            onSaveHand={(handNo, hand) =>
+              runWrite(
+                async (pw) => {
+                  await api.saveHand(pw, game.id, handNo, hand)
+                  updateLiveHands(game.id, (hs) => [...hs.slice(0, handNo - 1), hand, ...hs.slice(handNo)])
+                },
+                { onlyLive: true },
+              )
+            }
+            onDeleteHand={(handNo) =>
+              runWrite(
+                async (pw) => {
+                  await api.deleteHand(pw, game.id, handNo)
+                  updateLiveHands(game.id, (hs) => hs.filter((_, i) => i !== handNo - 1))
+                },
+                { onlyLive: true },
+              )
+            }
             onFinish={(input) => void handleFinishLive(game.id, input)}
             writeError={error}
             onAbandon={() => void handleAbandonLive(game.id)}

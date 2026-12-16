@@ -628,6 +628,25 @@ test.describe('逐把計台：規則', () => {
     await expect(page.getByRole('button', { name: /^第 16 把：/ })).toContainText('第 1 將 北底')
   })
 
+  test('記一把、刪一把只重新抓牌局，不重新載入紀錄與名單', async ({ page, fake }) => {
+    seedGame(fake)
+    await openSeededGame(page)
+    const reads: string[] = []
+    page.on('request', (r) => {
+      const m = /\/rest\/v1\/(\w+)/.exec(new URL(r.url()).pathname)
+      if (r.method() === 'GET' && m) reads.push(m[1])
+    })
+    const d = await scoreFor(page, '小美')
+    await method(d, '自摸')
+    await d.getByRole('button', { name: '確定' }).click()
+    await expect(page.getByText('已記 1 把')).toBeVisible()
+    await page.getByRole('button', { name: '復原操作' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click()
+    await expect(page.getByText('已記 0 把')).toBeVisible()
+    await expect.poll(() => reads.filter((t) => t === 'live_games').length).toBe(2)
+    expect(reads.filter((t) => t !== 'live_games')).toEqual([])
+  })
+
   test('存檔失敗時對話框留著、顯示錯誤，沒有記進去', async ({ page, fake }) => {
     seedGame(fake)
     await openSeededGame(page)
