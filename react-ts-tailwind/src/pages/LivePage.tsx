@@ -22,6 +22,8 @@ import { SeatAdjustDialog } from '../components/SeatDialogs'
 type LivePageProps = {
   game: LiveGame
   canEdit: boolean
+  /** 能放棄這場牌局（管理員或開局的人）；沒給時同 canEdit */
+  canAbandon?: boolean
   busy: boolean
   knownPlayers: KnownPlayer[]
   /** 把號從 1 開始；成功回傳 true */
@@ -75,7 +77,7 @@ function ToolButton({
 const circle =
   'flex size-20 flex-col items-center justify-center rounded-full border-4 text-center text-sm leading-tight'
 
-export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDeleteHand, onFinish, writeError, onAbandon }: LivePageProps) {
+export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlayers, onSaveHand, onDeleteHand, onFinish, writeError, onAbandon }: LivePageProps) {
   const { settings, hands } = game
   const fee = settings.houseFee
   const lastSeats = (hands.at(-1)?.seats ?? game.seats) as Seats
@@ -355,7 +357,7 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
               結束牌局…
             </button>
           )}
-          {canEdit && (
+          {canAbandon && (
             <div className="text-center">
               <button
                 type="button"

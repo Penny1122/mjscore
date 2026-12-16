@@ -9,8 +9,12 @@ import { LiveRecordSection } from '../components/LiveRecordSection'
 
 type DetailPageProps = {
   record: GameRecord
-  /** 唯讀時不顯示編輯、刪除 */
+  /** 能改、刪這筆（管理員，或一般成員自己記的）；不能時不顯示編輯、刪除 */
   canEdit: boolean
+  /** 記錄者的名字；undefined 表示不顯示（看板連結）；null 表示舊紀錄沒有記錄者 */
+  recordedBy?: string | null
+  /** 一般成員看別人記的紀錄：說明為什麼不能改 */
+  othersRecord?: boolean
   busy: boolean
   onEdit: () => void
   onDelete: () => void
@@ -18,7 +22,16 @@ type DetailPageProps = {
   loadLiveGame: (recordId: string) => Promise<LiveGame | null>
 }
 
-export function DetailPage({ record, canEdit, busy, onEdit, onDelete, loadLiveGame }: DetailPageProps) {
+export function DetailPage({
+  record,
+  canEdit,
+  recordedBy,
+  othersRecord = false,
+  busy,
+  onEdit,
+  onDelete,
+  loadLiveGame,
+}: DetailPageProps) {
   const [confirming, setConfirming] = useState(false)
   const ranked = rankPlayers(record.players)
   /** 總將數為所有玩家中最高的將數 */
@@ -64,11 +77,22 @@ export function DetailPage({ record, canEdit, busy, onEdit, onDelete, loadLiveGa
       <ShareButtons record={record} />
 
       <p className="space-y-0.5 px-1 text-xs text-slate-600">
+        {recordedBy !== undefined && (
+          <span className="block" data-testid="recorded-by">
+            {recordedBy === null ? '記錄者：舊紀錄（沒有記錄者）' : `記錄者：${recordedBy}`}
+          </span>
+        )}
         <span className="block">建立：{formatDateTime(record.createdAt)}</span>
         {record.updatedAt !== record.createdAt && (
           <span className="block">修改：{formatDateTime(record.updatedAt)}</span>
         )}
       </p>
+
+      {othersRecord && !canEdit && (
+        <p className="rounded-xl border border-slate-800 px-3 py-2 text-center text-sm text-slate-500">
+          只有記錄者和管理員能修改或刪除這筆紀錄
+        </p>
+      )}
 
       {canEdit && (
         <div className="grid grid-cols-2 gap-3">

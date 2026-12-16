@@ -5,7 +5,7 @@ import { api, auth, createShareApi } from './lib/supabase'
 import { useAuth } from './lib/useAuth'
 import { toApiError, type Api, type GroupRole, type MyGroup } from './lib/api'
 import { loadLastGroup, saveLastGroup, useRoute } from './lib/route'
-import { canWrite } from './lib/roles'
+import { canChange, canManage, canWrite } from './lib/roles'
 import { AccountMenu, Avatar } from './components/AccountMenu'
 import { LoginPage } from './pages/LoginPage'
 import { JoinPage } from './pages/JoinPage'
@@ -448,6 +448,27 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
   const loadedOnce = useRef(false)
 
   const canEdit = canWrite(role)
+  const userId = role ? (account.user?.id ?? null) : null
+  /** 帳號 id → 名字，紀錄明細顯示記錄者用（只有成員讀得到） */
+  const [memberNames, setMemberNames] = useState<Map<string, string> | null>(null)
+  useEffect(() => {
+    if (!role) return
+    let active = true
+    api.listMembers(groupId).then(
+      (list) => active && setMemberNames(new Map(list.map((m) => [m.userId, m.name]))),
+      () => undefined,
+    )
+    return () => {
+      active = false
+    }
+  }, [api, groupId, role])
+
+  /** 記錄者的名字；看板連結不顯示（undefined），舊資料為 null */
+  const recorderName = (createdBy: string | null | undefined): string | null | undefined => {
+    if (!role) return undefined
+    if (!createdBy) return null
+    return memberNames?.get(createdBy) ?? (memberNames ? '已退出的成員' : '…')
+  }
 
   /** 紀錄明細的逐把明細：讀產生這筆紀錄的牌局 */
   const loadLiveGame = useCallback((recordId: string) => api.fetchLiveGameByRecord(recordId), [api])
@@ -662,6 +683,7 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
             key={game.id}
             game={game}
             canEdit={canEdit}
+            canAbandon={canChange(role, userId, game.createdBy)}
             busy={busy}
             knownPlayers={knownPlayers}
             onSaveHand={(handNo, hand) =>
@@ -746,7 +768,7 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
             onOpenPlayer={(player) => push({ name: 'player', player })}
             players={knownPlayers}
             venues={venues}
-            canEdit={canEdit}
+            canEdit={canManage(role)}
             busy={busy}
             onAdd={(kind, name) =>
               runWrite(() =>
@@ -768,7 +790,9 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
         content = current ? (
           <DetailPage
             record={current}
-            canEdit={canEdit}
+            canEdit={canChange(role, userId, current.createdBy)}
+            recordedBy={recorderName(current.createdBy)}
+            othersRecord={role === 'member'}
             busy={busy}
             onEdit={() => push({ name: 'edit', id: current.id })}
             onDelete={() => void handleDelete(current.id)}
@@ -779,7 +803,9 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
         )
         break
       case 'edit':
-        content = current ? (
+        content = current && !canChange(role, userId, current.createdBy) ? (
+          <Centered>只有記錄者和管理員能修改這筆紀錄</Centered>
+        ) : current ? (
           <RecordForm
             key={current.id}
             initial={current}

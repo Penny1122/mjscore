@@ -141,16 +141,97 @@ test.describe('登入與牌群', () => {
       expect(fake.records[0].group_id).toBe(GROUP_ID)
     })
 
-    test('別人記的紀錄不能刪（資料庫擋下並顯示原因）', async ({ page, fake }) => {
-      fake.records.push({ ...seedRecord('r1', '阿明'), created_by: ADMIN })
+    test('自己記的可以改、刪；別人記的和舊紀錄只能看，顯示記錄者', async ({ page, fake }) => {
+      fake.records.push(
+        { ...seedRecord('mine', '我記的'), date: '2026-09-03', created_by: MEMBER },
+        { ...seedRecord('theirs', '別人記的'), date: '2026-09-02', created_by: ADMIN },
+        { ...seedRecord('old', '舊的'), date: '2026-09-01', created_by: null },
+      )
       await page.goto('/')
       await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
-      await page.getByTestId('record-card').click()
-      await page.getByRole('button', { name: '刪除' }).click()
-      await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click()
-      await expect(page.getByRole('alert')).toContainText('你沒有權限做這件事')
-      expect(fake.records[0].deleted_at).toBeNull()
+
+      const open = async (i: number) => {
+        await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
+        await page.getByTestId('record-card').nth(i).click()
+        await expect(page.getByRole('heading', { name: '紀錄明細' })).toBeVisible()
+      }
+
+      await open(0)
+      await expect(page.getByTestId('recorded-by')).toHaveText('記錄者：成員小美')
+      await expect(page.getByRole('button', { name: '編輯' })).toBeVisible()
+      await expect(page.getByRole('button', { name: '刪除' })).toBeVisible()
+
+      await open(1)
+      await expect(page.getByTestId('recorded-by')).toHaveText('記錄者：管理員小明')
+      await expect(page.getByRole('button', { name: '編輯' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '刪除' })).toHaveCount(0)
+      await expect(page.getByText('只有記錄者和管理員能修改或刪除這筆紀錄')).toBeVisible()
+
+      await open(2)
+      await expect(page.getByTestId('recorded-by')).toHaveText('記錄者：舊紀錄（沒有記錄者）')
+      await expect(page.getByRole('button', { name: '編輯' })).toHaveCount(0)
     })
+
+    test('名單只能看，不能新增、改名、刪除', async ({ page, fake }) => {
+      fake.players.push({ name: '阿明', last_used: null, created_at: '2026-09-01' })
+      await page.goto('/')
+      await nav(page).getByRole('button', { name: '名單' }).click()
+      await expect(page.getByText('阿明')).toBeVisible()
+      await expect(page.getByLabel('新增牌咖')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^刪除/ })).toHaveCount(0)
+    })
+
+    test('牌局：大家都能記一把，放棄只有開局的人', async ({ page, fake }) => {
+      const game = (id: string, createdBy: string, date: string) => ({
+        id,
+        created_by: createdBy,
+        date,
+        venue: '樹窩',
+        base_amount: 100,
+        tai_amount: 20,
+        first_dealer: 0,
+        seats: ['阿明', '小美', '老王', '阿華'],
+        house_fee_mode: 'none' as const,
+        house_fee_amount: null,
+        house_fee_times: null,
+        allow_multi_win: true,
+        status: 'playing' as const,
+        created_at: `${date}T10:00:00.000Z`,
+        updated_at: `${date}T10:00:00.000Z`,
+        live_game_hands: [],
+      })
+      fake.liveGames.push(game('admins', ADMIN, '2026-12-15'), game('mine', MEMBER, '2026-12-14'))
+      await page.goto('/')
+
+      const openGame = async (i: number) => {
+        await page.getByRole('button', { name: /牌局進行中/ }).nth(i).click()
+        await expect(page.getByRole('heading', { name: '牌局進行中' })).toBeVisible()
+      }
+      const statsTab = () =>
+        page.getByRole('navigation', { name: '牌局分頁' }).getByRole('button', { name: '本場統計' }).click()
+
+      await openGame(0)
+      await expect(page.getByRole('button', { name: /^記一把：/ }).first()).toBeVisible()
+      await statsTab()
+      await expect(page.getByRole('button', { name: '放棄這場牌局' })).toHaveCount(0)
+      await page.getByRole('button', { name: '返回' }).click()
+
+      await openGame(1)
+      await statsTab()
+      await expect(page.getByRole('button', { name: '放棄這場牌局' })).toBeVisible()
+    })
+  })
+
+  test('管理員：別人記的、舊紀錄都能改、刪', async ({ page, fake }) => {
+    fake.records.push({ ...seedRecord('r1', '阿明'), created_by: MEMBER }, { ...seedRecord('r2', '小美'), created_by: null })
+    await page.goto('/')
+    for (const i of [0, 1]) {
+      await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
+      await page.getByTestId('record-card').nth(i).click()
+      await expect(page.getByRole('button', { name: '編輯' })).toBeVisible()
+      await expect(page.getByRole('button', { name: '刪除' })).toBeVisible()
+      await expect(page.getByText('只有記錄者和管理員')).toHaveCount(0)
+    }
   })
 
   test.describe('沒登入', () => {
