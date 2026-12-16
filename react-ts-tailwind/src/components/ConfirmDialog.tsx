@@ -5,6 +5,8 @@ type ConfirmDialogProps = {
   confirmLabel: string
   onConfirm: () => void
   onCancel: () => void
+  /** danger（預設）：紅色確定鈕；primary：一般動作 */
+  tone?: 'danger' | 'primary'
 }
 
 export function ConfirmDialog({
@@ -14,6 +16,7 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
+  tone = 'danger',
 }: ConfirmDialogProps) {
   if (!open) return null
 
@@ -43,7 +46,11 @@ export function ConfirmDialog({
           </button>
           <button
             type="button"
-            className="h-12 rounded-xl bg-rose-600 font-semibold text-white active:bg-rose-700"
+            className={
+              tone === 'danger'
+                ? 'h-12 rounded-xl bg-rose-600 font-semibold text-white active:bg-rose-700'
+                : 'h-12 rounded-xl bg-cyan-400 font-semibold text-slate-950 active:bg-cyan-300'
+            }
             onClick={onConfirm}
           >
             {confirmLabel}

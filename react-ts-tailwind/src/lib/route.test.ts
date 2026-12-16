@@ -9,6 +9,8 @@ describe('parseRoute', () => {
     expect(parseRoute('/')).toEqual({ name: 'home' })
     expect(parseRoute('/g/')).toEqual({ name: 'home' })
     expect(parseRoute('/other/thing')).toEqual({ name: 'home' })
+    expect(parseRoute('/me')).toEqual({ name: 'me' })
+    expect(parseRoute('/me/x')).toEqual({ name: 'home' })
   })
 
   it('來回轉換一致', () => {
@@ -16,9 +18,14 @@ describe('parseRoute', () => {
       { name: 'group', id: 'a b' },
       { name: 'share', token: 't' },
       { name: 'join', token: 'j' },
+      { name: 'me' },
       { name: 'home' },
     ] as const) {
       expect(parseRoute(routePath(r))).toEqual(r)
     }
+  })
+
+  it('要直接看的紀錄不放在網址', () => {
+    expect(routePath({ name: 'group', id: 'g1', record: 'r1' })).toBe('/g/g1')
   })
 })

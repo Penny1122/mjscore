@@ -8,6 +8,7 @@ import {
   type GroupSettings,
 } from '../lib/api'
 import { ROLE_LABELS } from '../lib/roles'
+import type { KnownPlayer } from '../types'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 
 const ROLES: GroupRole[] = ['admin', 'member', 'viewer']
@@ -28,6 +29,10 @@ type GroupPageProps = {
   onGroupsChanged: () => Promise<void>
   /** 退出牌群之後 */
   onLeft: () => void
+  /** 牌咖名單（管理員改成員對應的牌咖用） */
+  players?: KnownPlayer[]
+  /** 改了牌咖連結之後，重新讀取名單 */
+  onLinksChanged?: () => Promise<void>
 }
 
 type Confirm = { title: string; message: string; label: string; run: () => Promise<void> }
@@ -77,7 +82,16 @@ function LinkBox({ label, url, onCopy }: { label: string; url: string; onCopy: (
 }
 
 /** 牌群成員與設定：所有成員看得到成員名單、可以退出；管理員可以邀請、改角色、移除、改名、管看板連結 */
-export function GroupPage({ api, groupId, groupName, role, onGroupsChanged, onLeft }: GroupPageProps) {
+export function GroupPage({
+  api,
+  groupId,
+  groupName,
+  role,
+  onGroupsChanged,
+  onLeft,
+  players = [],
+  onLinksChanged,
+}: GroupPageProps) {
   const isAdmin = role === 'admin'
   const [members, setMembers] = useState<GroupMember[] | null>(null)
   const [invites, setInvites] = useState<GroupInvite[]>([])
@@ -239,6 +253,42 @@ export function GroupPage({ api, groupId, groupName, role, onGroupsChanged, onLe
                   {m.isMe && <span className="ml-1 text-xs text-slate-500">（你）</span>}
                 </p>
                 {m.email && <p className="truncate text-xs text-slate-500">{m.email}</p>}
+                {isAdmin ? (
+                  <select
+                    aria-label={`${m.name}對應的牌咖`}
+                    value={m.playerName ?? ''}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      void run(
+                        () =>
+                          next
+                            ? api.setPlayerLink(groupId, next, m.userId)
+                            : api.setPlayerLink(groupId, m.playerName ?? '', null),
+                        next ? `${m.name} 對應到牌咖「${next}」` : `已取消 ${m.name} 的牌咖連結`,
+                      ).then((ok) => {
+                        if (ok) void onLinksChanged?.()
+                      })
+                    }}
+                    className="mt-1 h-8 max-w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-slate-300"
+                  >
+                    <option value="">牌咖：未連結</option>
+                    {players.map((p) => {
+                      const taken = p.userId && p.userId !== m.userId
+                      const owner = taken ? members.find((x) => x.userId === p.userId)?.name : undefined
+                      return (
+                        <option key={p.name} value={p.name} disabled={Boolean(taken)}>
+                          牌咖：{p.name}
+                          {taken ? `（${owner ?? '已連結別人'}）` : ''}
+                        </option>
+                      )
+                    })}
+                  </select>
+                ) : (
+                  <p className="truncate text-xs text-slate-500" data-testid="member-player">
+                    {m.playerName ? `牌咖：${m.playerName}` : '還沒連結牌咖'}
+                  </p>
+                )}
               </div>
               {isAdmin ? (
                 <>

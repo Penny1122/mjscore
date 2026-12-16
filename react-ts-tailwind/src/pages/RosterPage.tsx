@@ -21,10 +21,17 @@ type RosterPageProps = {
   /** 牌咖改名，成功回傳 true */
   onRenamePlayer: (oldName: string, newName: string) => Promise<boolean>
   onOpenPlayer: (name: string) => void
+  /** 自己的帳號 id；看板連結為 null（不能連結） */
+  myUserId?: string | null
+  /** 帳號 id → 名字，顯示牌咖連結到誰 */
+  memberNames?: Map<string, string> | null
+  /** 把自己連到這位牌咖，成功回傳 true */
+  onLinkSelf?: (name: string) => Promise<boolean>
+  onUnlinkSelf?: () => Promise<boolean>
 }
 
-/** canOpen：上過桌的牌咖才有個人數據可看 */
-type Item = { name: string; detail: string; canOpen: boolean }
+/** canOpen：上過桌的牌咖才有個人數據可看；linkedTo：連結的帳號 */
+type Item = { name: string; detail: string; canOpen: boolean; linkedTo: string | null }
 
 const LABELS: Record<RosterKind, { tab: string; unit: string; placeholder: string; empty: string }> = {
   players: {
@@ -51,12 +58,19 @@ export function RosterPage({
   onRenamePlayer,
   onOpenPlayer,
   footer,
+  myUserId = null,
+  memberNames = null,
+  onLinkSelf,
+  onUnlinkSelf,
 }: RosterPageProps) {
   const [kind, setKind] = useState<RosterKind>('players')
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [claiming, setClaiming] = useState<string | null>(null)
+  /** 我在這個牌群連結的牌咖 */
+  const mine = myUserId ? (players.find((p) => p.userId === myUserId)?.name ?? null) : null
 
   const label = LABELS[kind]
   const items: Item[] =
@@ -65,11 +79,13 @@ export function RosterPage({
           name: p.name,
           detail: p.lastPlayedAt ? `最近上桌：${formatDateTime(p.lastPlayedAt)}` : '尚未上桌',
           canOpen: p.lastPlayedAt !== null,
+          linkedTo: p.userId ?? null,
         }))
       : venues.map((v) => ({
           name: v.name,
           detail: v.lastUsedAt ? `最近使用：${formatDateTime(v.lastUsedAt)}` : '尚未使用',
           canOpen: false,
+          linkedTo: null,
         }))
 
   const switchKind = (next: RosterKind) => {
@@ -137,6 +153,14 @@ export function RosterPage({
         </form>
       )}
 
+      {kind === 'players' && myUserId && onLinkSelf && items.length > 0 && (
+        <p className="px-1 text-xs leading-5 text-slate-500" data-testid="link-hint">
+          {mine
+            ? `你是「${mine}」，個人戰績會算進這位牌咖的紀錄。`
+            : '點自己的名字旁的「這是我」，個人戰績就會算進你在這個牌群的紀錄。'}
+        </p>
+      )}
+
       {items.length === 0 ? (
         <p className="py-12 text-center text-sm leading-6 text-slate-500">{label.empty}</p>
       ) : (
@@ -155,6 +179,7 @@ export function RosterPage({
                 >
                   <span className="flex items-center gap-1 text-slate-100">
                     <span className="truncate">{item.name}</span>
+                    <LinkBadge item={item} myUserId={myUserId} memberNames={memberNames} />
                     <span className="text-slate-600" aria-hidden="true">
                       ›
                     </span>
@@ -163,9 +188,34 @@ export function RosterPage({
                 </button>
               ) : (
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-slate-100">{item.name}</p>
+                  <p className="flex items-center gap-1 text-slate-100">
+                    <span className="truncate">{item.name}</span>
+                    <LinkBadge item={item} myUserId={myUserId} memberNames={memberNames} />
+                  </p>
                   <p className="text-xs text-slate-600">{item.detail}</p>
                 </div>
+              )}
+              {kind === 'players' && myUserId && onLinkSelf && !mine && item.linkedTo === null && (
+                <button
+                  type="button"
+                  aria-label={`${item.name}是我`}
+                  disabled={busy}
+                  onClick={() => setClaiming(item.name)}
+                  className="h-10 shrink-0 rounded-lg px-3 text-sm text-emerald-400 active:bg-emerald-400/10 disabled:opacity-50"
+                >
+                  這是我
+                </button>
+              )}
+              {kind === 'players' && onUnlinkSelf && mine === item.name && (
+                <button
+                  type="button"
+                  aria-label={`${item.name}不是我`}
+                  disabled={busy}
+                  onClick={() => void onUnlinkSelf()}
+                  className="h-10 shrink-0 rounded-lg px-3 text-sm text-slate-400 active:bg-slate-800 disabled:opacity-50"
+                >
+                  不是我
+                </button>
               )}
               {canEdit && kind === 'players' && (
                 <button
@@ -210,6 +260,19 @@ export function RosterPage({
         }}
       />
 
+      <ConfirmDialog
+        open={claiming !== null}
+        title={`你是「${claiming ?? ''}」嗎？`}
+        message="連結後，這位牌咖在這個牌群的紀錄會算進你的個人戰績。名字照牌群名單，不會改。"
+        confirmLabel="這是我"
+        tone="primary"
+        onCancel={() => setClaiming(null)}
+        onConfirm={() => {
+          if (claiming && onLinkSelf) void onLinkSelf(claiming)
+          setClaiming(null)
+        }}
+      />
+
       <RenameDialog
         name={renaming}
         existing={players.map((p) => p.name)}
@@ -224,4 +287,26 @@ export function RosterPage({
       {footer}
     </div>
   )
+}
+
+/** 牌咖名字旁：連結到我顯示「我」，連結到別人顯示那個人的名字 */
+function LinkBadge({
+  item,
+  myUserId,
+  memberNames,
+}: {
+  item: Item
+  myUserId: string | null
+  memberNames: Map<string, string> | null
+}) {
+  if (!item.linkedTo) return null
+  if (item.linkedTo === myUserId) {
+    return (
+      <span className="shrink-0 rounded-full bg-emerald-400/15 px-1.5 text-xs text-emerald-300" data-testid="me-badge">
+        我
+      </span>
+    )
+  }
+  const who = memberNames?.get(item.linkedTo)
+  return who ? <span className="shrink-0 truncate text-xs text-slate-500">（{who}）</span> : null
 }

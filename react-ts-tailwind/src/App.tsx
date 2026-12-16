@@ -15,6 +15,7 @@ import { RecordForm } from './components/RecordForm'
 import { HistoryPage } from './pages/HistoryPage'
 import { DetailPage } from './pages/DetailPage'
 import { RosterPage } from './pages/RosterPage'
+import { MePage } from './pages/MePage'
 import { ThemePicker } from './components/ThemePicker'
 import { OverviewPage } from './pages/OverviewPage'
 import { PlayerPage } from './pages/PlayerPage'
@@ -208,6 +209,8 @@ type Account = {
   refreshGroups: () => Promise<void>
   /** 回首頁（退出牌群後） */
   onHome: () => void
+  /** 我的戰績 */
+  onOpenMe: () => void
 }
 
 /** 依網址決定畫面：登入、加入牌群、看板連結、牌群 */
@@ -268,6 +271,7 @@ function Root({ api }: { api: Api }) {
       if (user) await loadGroups(user.id)
     },
     onHome: () => goTo({ name: 'home' }, { replace: true }),
+    onOpenMe: () => goTo({ name: 'me' }),
   }
 
   if (authState.loading) return <FullPage><Centered>載入中…</Centered></FullPage>
@@ -313,6 +317,27 @@ function Root({ api }: { api: Api }) {
       )
     case 'share':
       return <ShareRoot key={route.token} token={route.token} account={account} />
+    case 'me':
+      if (!user) {
+        return (
+          <FullPage>
+            <LoginPage notice="登入後查看你的戰績。" onSignIn={authState.signInWithGoogle} />
+          </FullPage>
+        )
+      }
+      return (
+        <MePage
+          api={api}
+          user={user}
+          groups={myGroups ?? []}
+          onBack={() => {
+            if (window.history.length > 1) window.history.back()
+            else goTo({ name: 'home' })
+          }}
+          onOpenGroup={(id) => goTo({ name: 'group', id })}
+          onOpenRecord={(id, record) => goTo({ name: 'group', id, record })}
+        />
+      )
     case 'group':
     case 'home': {
       if (!user) {
@@ -385,7 +410,16 @@ function Root({ api }: { api: Api }) {
         )
       }
       saveLastGroup(group.id)
-      return <GroupApp key={group.id} api={api} group={group} role={group.role} account={account} />
+      return (
+        <GroupApp
+          key={`${group.id}/${route.record ?? ''}`}
+          api={api}
+          group={group}
+          role={group.role}
+          account={account}
+          initialRecord={route.record}
+        />
+      )
     }
   }
 }
@@ -429,13 +463,17 @@ type GroupAppProps = {
   /** 自己在這一群的角色；看板連結為 null */
   role: GroupRole | null
   account: Account
+  /** 一進來直接看這筆紀錄（從個人戰績點進來），返回到歷史紀錄 */
+  initialRecord?: string
 }
 
-function GroupApp({ api, group, role, account }: GroupAppProps) {
+function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
   const groupId = group.id
   // 一進來先看總覽
   // 頁面堆疊：最後一個是目前頁面；點進去用 push，返回用 pop，切換分頁就重設
-  const [stack, setStack] = useState<View[]>([{ name: 'overview' }])
+  const [stack, setStack] = useState<View[]>(() =>
+    initialRecord ? [{ name: 'history' }, { name: 'detail', id: initialRecord }] : [{ name: 'overview' }],
+  )
   const view = stack[stack.length - 1]
   const [records, setRecords] = useState<GameRecord[]>([])
   const [knownPlayers, setKnownPlayers] = useState<KnownPlayer[]>([])
@@ -547,13 +585,14 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
 
   /**
    * 寫入。預設寫完等全部資料重新載入；記一把／刪一把只動到逐把牌局，
-   * 傳 onlyLive：寫完就結束，牌局在背景重新抓，不用等紀錄、名單那些
+   * 傳 onlyLive：寫完就結束，牌局在背景重新抓，不用等紀錄、名單那些；
+   * anyMember：唯讀成員也可以（連結自己的牌咖）
    */
   const runWrite = async (
     action: () => Promise<void>,
-    { onlyLive = false }: { onlyLive?: boolean } = {},
+    { onlyLive = false, anyMember = false }: { onlyLive?: boolean; anyMember?: boolean } = {},
   ): Promise<boolean> => {
-    if (!canEdit || busy) return false
+    if (!(anyMember ? role !== null : canEdit) || busy) return false
     setBusy(true)
     setError(null)
     try {
@@ -759,6 +798,8 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
             role={role}
             onGroupsChanged={account.refreshGroups}
             onLeft={account.onHome}
+            players={knownPlayers}
+            onLinksChanged={refresh}
           />
         ) : (
           <NoPermission signedIn={account.user !== null} onSignIn={() => void account.onSignIn()} />
@@ -785,6 +826,10 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
             onRenamePlayer={(oldName, newName) =>
               runWrite(() => api.renamePlayer(groupId, oldName, newName))
             }
+            myUserId={userId}
+            memberNames={memberNames}
+            onLinkSelf={(name) => runWrite(() => api.linkPlayer(groupId, name), { anyMember: true })}
+            onUnlinkSelf={() => runWrite(() => api.unlinkPlayer(groupId), { anyMember: true })}
           />
         )
         break
@@ -931,6 +976,10 @@ function GroupApp({ api, group, role, account }: GroupAppProps) {
           onCreate={() => {
             setMenuOpen(false)
             account.onCreate()
+          }}
+          onOpenMe={() => {
+            setMenuOpen(false)
+            account.onOpenMe()
           }}
           onOpenGroup={
             role

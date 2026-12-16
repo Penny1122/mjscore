@@ -18,6 +18,7 @@ function fakeClient(opts: { select?: Result; rpc?: Result | Error }) {
     select: vi.fn(() => builder),
     order: vi.fn(() => builder),
     eq: vi.fn(() => builder),
+    in: vi.fn(() => builder),
     then: (resolve: (r: Result) => unknown) =>
       Promise.resolve(opts.select ?? { data: [], error: null }).then(resolve),
   }
@@ -357,7 +358,7 @@ describe('牌群設定與成員', () => {
     const members = [{ userId: 'u1', name: 'A', role: 'admin', joinedAt: 't', isMe: true }]
     const { client, rpc } = fakeClient({ rpc: { data: { ok: true, members }, error: null } })
     expect(await createApi(client).listMembers('g1')).toEqual([
-      { userId: 'u1', name: 'A', email: null, avatarUrl: null, role: 'admin', joinedAt: 't', isMe: true },
+      { userId: 'u1', name: 'A', email: null, avatarUrl: null, role: 'admin', joinedAt: 't', isMe: true, playerName: null },
     ])
     expect(rpc).toHaveBeenCalledWith('list_members', { p_group_id: 'g1' })
   })
@@ -407,5 +408,45 @@ describe('牌群設定與成員', () => {
     const share = fakeClient({ rpc: { data: { ok: true, shareToken: 'abc' }, error: null } })
     expect(await createApi(share.client).setShareLink('g1', true)).toBe('abc')
     expect(share.rpc).toHaveBeenCalledWith('set_share_link', { p_group_id: 'g1', p_enabled: true })
+  })
+})
+
+describe('牌咖連結', () => {
+  it('連結、取消、管理員修正送出參數', async () => {
+    const { client, rpc } = fakeClient({})
+    const api = createApi(client)
+    await api.linkPlayer('g1', 'AA')
+    expect(rpc).toHaveBeenCalledWith('link_player', { p_group_id: 'g1', p_name: 'AA' })
+    await api.unlinkPlayer('g1')
+    expect(rpc).toHaveBeenCalledWith('unlink_player', { p_group_id: 'g1' })
+    await api.setPlayerLink('g1', 'AA', null)
+    expect(rpc).toHaveBeenCalledWith('set_player_link', { p_group_id: 'g1', p_name: 'AA', p_user_id: null })
+  })
+
+  it('已被別人連結', async () => {
+    const { client } = fakeClient({ rpc: { data: { error: 'player_taken' }, error: null } })
+    await expect(createApi(client).linkPlayer('g1', 'AA')).rejects.toMatchObject({
+      code: 'player_taken',
+      message: '這位牌咖已經連結別人了',
+    })
+  })
+
+  it('myPlayers 與跨牌群紀錄（每筆帶 groupId）', async () => {
+    const players = [{ groupId: 'g1', groupName: '群', playerName: 'AA' }]
+    const mine = fakeClient({ rpc: { data: { ok: true, players }, error: null } })
+    expect(await createApi(mine.client).myPlayers()).toEqual(players)
+
+    const recs = fakeClient({ select: { data: [{ ...row, group_id: 'g1' }], error: null } })
+    const records = await createApi(recs.client).fetchRecordsInGroups(['g1', 'g2'])
+    expect(records[0].groupId).toBe('g1')
+    expect(recs.builder.in).toHaveBeenCalledWith('group_id', ['g1', 'g2'])
+    expect(await createApi(recs.client).fetchRecordsInGroups([])).toEqual([])
+  })
+
+  it('牌咖帶出連結的帳號', async () => {
+    const { client } = fakeClient({
+      select: { data: [{ name: 'AA', last_played_at: null, created_at: 't', user_id: 'u1' }], error: null },
+    })
+    expect(await createApi(client).fetchKnownPlayers('g1')).toEqual([{ name: 'AA', lastPlayedAt: null, userId: 'u1' }])
   })
 })

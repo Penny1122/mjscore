@@ -52,7 +52,7 @@ const CORS = {
     'authorization, apikey, content-type, x-client-info, prefer, accept-profile, content-profile, x-supabase-api-version, x-share-token',
 }
 
-type NameRow = { name: string; last_used: string | null; created_at: string; group_id?: string }
+type NameRow = { name: string; last_used: string | null; created_at: string; group_id?: string; user_id?: string | null }
 
 export type LiveGameRow = {
   id: string
@@ -279,25 +279,36 @@ export class FakeSupabase {
     if (req.method() === 'GET' && this.failReads) return route.abort('internetdisconnected')
 
     const c = this.caller(req.headers())
-    const groupParam = url.searchParams.get('group_id')?.replace(/^eq\./, '')
+    // group_id=eq.X（一個牌群）或 group_id=in.(X,Y)（個人戰績跨牌群）
+    const groupFilter = url.searchParams.get('group_id')
+    const groupParams = groupFilter?.startsWith('in.(')
+      ? groupFilter.slice(4, -1).split(',')
+      : groupFilter
+        ? [groupFilter.replace(/^eq\./, '')]
+        : null
     /** RLS：只看得到能讀的牌群；前端有指定牌群時再篩一次 */
     const visible = <T extends { group_id?: string }>(rows: T[]) =>
       rows.filter((r) => {
         const g = r.group_id ?? GROUP_ID
-        return this.canRead(c, g) && (!groupParam || groupParam === g)
+        return this.canRead(c, g) && (!groupParams || groupParams.includes(g))
       })
 
     if (req.method() === 'GET' && path === '/rest/v1/records') {
       const rows = visible(this.records.filter((r) => r.deleted_at === null)).sort(
         (a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at),
       )
-      return json(rows.map(({ deleted_at: _deleted, group_id: _g, ...r }) => ({ created_by: null, ...r })))
+      return json(rows.map(({ deleted_at: _deleted, ...r }) => ({ created_by: null, ...r, group_id: r.group_id ?? GROUP_ID })))
     }
 
     // 排序由前端處理，這裡故意不排
     if (req.method() === 'GET' && path === '/rest/v1/known_players') {
       return json(
-        visible(this.players).map((p) => ({ name: p.name, last_played_at: p.last_used, created_at: p.created_at })),
+        visible(this.players).map((p) => ({
+          name: p.name,
+          last_played_at: p.last_used,
+          created_at: p.created_at,
+          user_id: p.user_id ?? null,
+        })),
       )
     }
 
@@ -453,6 +464,10 @@ export class FakeSupabase {
           (r) => r.record_players.some((p) => p.name === from) && r.record_players.some((p) => p.name === to),
         )
         if (conflict) return { error: 'name_conflict' }
+        const roster0 = this.players.filter((p) => this.inGroup(p, groupId!))
+        const oldUser = roster0.find((p) => p.name === from)?.user_id ?? null
+        const newUser = roster0.find((p) => p.name === to)?.user_id ?? null
+        if (oldUser && newUser && oldUser !== newUser) return { error: 'link_conflict' }
         let count = 0
         for (const r of records)
           for (const p of r.record_players)
@@ -465,6 +480,7 @@ export class FakeSupabase {
         const target = roster.find((p) => p.name === to)
         if (target && old) {
           if (old.last_used && (!target.last_used || old.last_used > target.last_used)) target.last_used = old.last_used
+          if (!target.user_id && old.user_id) target.user_id = old.user_id
           this.players = this.players.filter((p) => p !== old)
         } else if (old) old.name = to
         return { ok: true, merged: Boolean(target), records: count }
@@ -666,6 +682,7 @@ export class FakeSupabase {
               role: m.role,
               joinedAt: m.joined_at,
               isMe: u.id === c.userId,
+              playerName: this.players.find((p) => this.inGroup(p, groupId!) && p.user_id === u.id)?.name ?? null,
             }
           })
         return { ok: true, members }
@@ -684,8 +701,48 @@ export class FakeSupabase {
           target.role === 'admin' && this.members.filter((m) => m.group_id === groupId && m.role === 'admin').length === 1
         if (lastAdmin && (fn === 'remove_member' || role !== 'admin')) return { error: 'last_admin' }
         if (fn === 'set_member_role') target.role = role
-        else this.members = this.members.filter((m) => m !== target)
+        else {
+          this.members = this.members.filter((m) => m !== target)
+          for (const p of this.players) if (this.inGroup(p, groupId!) && p.user_id === target.user_id) p.user_id = null
+        }
         return { ok: true }
+      }
+
+      // ---------- 牌咖連結 ----------
+      case 'link_player':
+      case 'set_player_link': {
+        const error = this.checkRole(c, groupId, fn === 'link_player' ? ['admin', 'member', 'viewer'] : ['admin'])
+        if (error) return { error }
+        const roster = this.players.filter((p) => this.inGroup(p, groupId!))
+        const player = roster.find((p) => p.name === String(a.p_name ?? '').trim())
+        if (!player) return { error: 'player_not_found' }
+        const who = fn === 'link_player' ? c.userId! : ((a.p_user_id as string | null) ?? null)
+        if (fn === 'link_player' && player.user_id && player.user_id !== who) return { error: 'player_taken' }
+        if (who && !this.members.some((m) => m.group_id === groupId && m.user_id === who))
+          return { error: 'member_not_found' }
+        if (who) for (const p of roster) if (p.user_id === who) p.user_id = null
+        player.user_id = who
+        return { ok: true }
+      }
+
+      case 'unlink_player': {
+        const error = this.checkRole(c, groupId, ['admin', 'member', 'viewer'])
+        if (error) return { error }
+        for (const p of this.players) if (this.inGroup(p, groupId!) && p.user_id === c.userId) p.user_id = null
+        return { ok: true }
+      }
+
+      case 'my_players': {
+        if (!c.userId) return { error: 'not_signed_in' }
+        const players = this.members
+          .filter((m) => m.user_id === c.userId)
+          .sort((x, y) => x.joined_at.localeCompare(y.joined_at))
+          .flatMap((m) => {
+            const p = this.players.find((x) => this.inGroup(x, m.group_id) && x.user_id === c.userId)
+            const g = this.groups.find((x) => x.id === m.group_id)!
+            return p ? [{ groupId: g.id, groupName: g.name, playerName: p.name }] : []
+          })
+        return { ok: true, players }
       }
 
       // ---------- 邀請 ----------

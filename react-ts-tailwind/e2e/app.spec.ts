@@ -1279,3 +1279,233 @@ test('從名單和總覽標籤都能進個人頁；沒上過桌的不能點', as
   await page.getByRole('button', { name: '返回' }).click()
   await expect(page.getByRole('heading', { name: '牌咖與場地' })).toBeVisible()
 })
+
+/** 一筆紀錄：分數依序給 names */
+function linkRecord(id: string, groupId: string, date: string, scores: Record<string, number>) {
+  return {
+    id,
+    group_id: groupId,
+    date,
+    venue: groupId === GROUP_ID ? '樹窩' : '公司',
+    house_fee: null,
+    house_fee_in_total: false,
+    created_at: date,
+    updated_at: date,
+    deleted_at: null,
+    record_players: Object.entries(scores).map(([name, score], i) => ({
+      id: `${id}-${i}`,
+      position: i + 1,
+      name,
+      score,
+      rounds: 2,
+    })),
+  }
+}
+
+/** 兩個牌群：樹兔姆聯盟的 AA、公司牌群的小明都是管理員 */
+function seedTwoGroups(fake: FakeSupabase) {
+  fake.groups.push({ id: 'g2', name: '公司牌群', share_token: null })
+  fake.members.push({
+    group_id: 'g2',
+    user_id: ADMIN,
+    role: 'member',
+    joined_at: '2026-02-01T00:00:00Z',
+  })
+  fake.players.push(
+    {
+      name: 'AA',
+      last_used: '2026-12-15',
+      created_at: '2026-01-01',
+      group_id: GROUP_ID,
+      user_id: ADMIN,
+    },
+    {
+      name: 'BB',
+      last_used: '2026-12-15',
+      created_at: '2026-01-01',
+      group_id: GROUP_ID,
+    },
+    {
+      name: '小明',
+      last_used: '2026-11-02',
+      created_at: '2026-01-01',
+      group_id: 'g2',
+      user_id: ADMIN,
+    },
+  )
+  fake.records.push(
+    linkRecord('a1', GROUP_ID, '2026-12-14', {
+      AA: -140,
+      BB: 100,
+      CC: 40,
+      DD: 0,
+    }),
+    linkRecord('a2', GROUP_ID, '2026-12-15', { AA: 0, BB: 0, CC: 0, DD: 0 }),
+    linkRecord('b1', 'g2', '2026-11-02', { 小明: 300, BB: -300, X: 0, Y: 0 }),
+    linkRecord('a0', GROUP_ID, '2026-10-01', {
+      BB: 100,
+      CC: -100,
+      DD: 0,
+      EE: 0,
+    }),
+  )
+}
+
+async function openMe(page: Page) {
+  await page.getByRole('button', { name: '帳號與牌群' }).click()
+  await page.getByRole('dialog', { name: '帳號與牌群' }).getByRole('button', { name: '我的戰績' }).click()
+  await expect(page.getByRole('heading', { name: '我的戰績' })).toBeVisible()
+}
+
+test.describe('牌咖連結與個人戰績', () => {
+  test.describe('唯讀成員', () => {
+    test.use({ signedInAs: VIEWER })
+
+    test('在名單按「這是我」連結自己，名字旁顯示「我」；按「不是我」取消', async ({ page, fake }) => {
+      fake.players.push(
+        {
+          name: 'AA',
+          last_used: null,
+          created_at: '2026-01-01',
+          group_id: GROUP_ID,
+        },
+        {
+          name: 'BB',
+          last_used: null,
+          created_at: '2026-01-02',
+          group_id: GROUP_ID,
+          user_id: MEMBER,
+        },
+      )
+      await page.goto('/')
+      await nav(page).getByRole('button', { name: '名單' }).click()
+      await expect(page.getByTestId('link-hint')).toContainText('這是我')
+      // 已連結別人的不能選，顯示連到誰
+      await expect(page.getByRole('button', { name: 'BB是我' })).toHaveCount(0)
+      await expect(page.getByRole('list', { name: '牌咖名單' })).toContainText('（成員小美）')
+
+      await page.getByRole('button', { name: 'AA是我' }).click()
+      await page.getByRole('alertdialog').getByRole('button', { name: '這是我' }).click()
+      await expect(page.getByTestId('me-badge')).toBeVisible()
+      await expect(page.getByTestId('link-hint')).toContainText('你是「AA」')
+      expect(fake.players.find((p) => p.name === 'AA')?.user_id).toBe(VIEWER)
+      // 已經連結了，其他人旁邊不再出現「這是我」
+      await expect(page.getByRole('button', { name: /^(?!.*不是我).*是我$/ })).toHaveCount(0)
+
+      await page.getByRole('button', { name: 'AA不是我' }).click()
+      await expect(page.getByTestId('me-badge')).toHaveCount(0)
+      expect(fake.players.find((p) => p.name === 'AA')?.user_id).toBeNull()
+    })
+  })
+
+  test('管理員在成員頁改成員對應的牌咖；已連結別人的牌咖不能選', async ({ page, fake }) => {
+    fake.players.push(
+      {
+        name: 'AA',
+        last_used: null,
+        created_at: '2026-01-01',
+        group_id: GROUP_ID,
+      },
+      {
+        name: 'BB',
+        last_used: null,
+        created_at: '2026-01-02',
+        group_id: GROUP_ID,
+        user_id: VIEWER,
+      },
+    )
+    await page.goto('/')
+    await page.getByRole('button', { name: '帳號與牌群' }).click()
+    await page.getByRole('button', { name: '牌群成員與設定' }).click()
+    const select = page.getByLabel('成員小美對應的牌咖')
+    await expect(select.locator('option', { hasText: 'BB（唯讀老王）' })).toBeDisabled()
+    await select.selectOption('AA')
+    await expect(page.getByText('成員小美 對應到牌咖「AA」')).toBeVisible()
+    expect(fake.players.find((p) => p.name === 'AA')?.user_id).toBe(MEMBER)
+
+    await select.selectOption('')
+    await expect(page.getByText('已取消 成員小美 的牌咖連結')).toBeVisible()
+    expect(fake.players.find((p) => p.name === 'AA')?.user_id).toBeNull()
+  })
+
+  test.describe('一般成員', () => {
+    test.use({ signedInAs: MEMBER })
+
+    test('在成員頁看到每個人對應的牌咖', async ({ page, fake }) => {
+      fake.players.push({
+        name: 'AA',
+        last_used: null,
+        created_at: '2026-01-01',
+        group_id: GROUP_ID,
+        user_id: ADMIN,
+      })
+      await page.goto('/')
+      await page.getByRole('button', { name: '帳號與牌群' }).click()
+      await page.getByRole('button', { name: '牌群成員與設定' }).click()
+      const players = page.getByTestId('member-player')
+      await expect(players.first()).toHaveText('牌咖：AA')
+      await expect(players.nth(1)).toHaveText('還沒連結牌咖')
+    })
+  })
+
+  test('我的戰績：跨牌群合計、可只看一個牌群、日曆、最近牌局', async ({ page, fake }) => {
+    seedTwoGroups(fake)
+    await page.goto('/')
+    await openMe(page)
+    await expect(page).toHaveURL(/\/me$/)
+
+    const mine = page.getByTestId('my-player')
+    await expect(mine).toHaveText(['牌咖：AA', '牌咖：小明'])
+
+    const overview = page.getByRole('region', { name: '總覽' })
+    await expect(page.getByTestId('my-total')).toHaveText('+160')
+    await expect(overview).toContainText('3 場')
+    // 打平不算勝敗：1 勝 1 敗
+    await expect(overview.getByText('勝場數').locator('..')).toContainText('1')
+    await expect(overview.getByText('勝場率').locator('..')).toContainText('50')
+
+    // 日曆從最近一場的月份開始
+    await expect(page.getByTestId('calendar-title')).toHaveText('2026 年 12 月')
+    await expect(page.getByLabel('2026-12-14 -140')).toBeVisible()
+    await page.getByRole('button', { name: '上個月' }).click()
+    await expect(page.getByLabel('2026-11-02 +300')).toBeVisible()
+    await page.getByRole('tab', { name: '年' }).click()
+    await expect(page.getByRole('button', { name: '12 月 -140' })).toBeVisible()
+
+    const recent = page.getByRole('region', { name: '最近牌局' })
+    await expect(recent.getByRole('button')).toHaveCount(3)
+    await expect(recent.getByRole('button').first()).toContainText('樹窩 · 樹兔姆聯盟')
+
+    // 只看公司牌群
+    await page.getByLabel('範圍').selectOption({ label: '公司牌群' })
+    await expect(page.getByTestId('my-total')).toHaveText('+300')
+    await expect(recent.getByRole('button')).toHaveCount(1)
+    await expect(recent.getByRole('button').first()).not.toContainText('公司牌群')
+  })
+
+  test('我的戰績：點最近牌局進到那個牌群的紀錄明細；詳細數據沿用個人頁', async ({ page, fake }) => {
+    seedTwoGroups(fake)
+    await page.goto('/me')
+    await expect(page.getByRole('heading', { name: '我的戰績' })).toBeVisible()
+
+    await page.getByRole('button', { name: '詳細數據 ›' }).click()
+    await expect(page.getByRole('heading', { name: '詳細數據' })).toBeVisible()
+    await expect(page.getByRole('region', { name: '對戰分析' })).toContainText('BB（公司牌群）')
+    await page.getByRole('button', { name: '返回' }).click()
+
+    await page.getByRole('region', { name: '最近牌局' }).getByRole('button').nth(2).click()
+    await expect(page.getByRole('heading', { name: '紀錄明細' })).toBeVisible()
+    await expect(page).toHaveURL(/\/g\/g2$/)
+    await expect(page.getByRole('heading', { name: '紀錄明細' })).toBeVisible()
+    // 返回到這個牌群的歷史紀錄
+    await page.getByRole('button', { name: '返回' }).click()
+    await expect(page.getByRole('heading', { name: '歷史紀錄' })).toBeVisible()
+  })
+
+  test('還沒連結時說明怎麼連結，「去連結」進到那個牌群', async ({ page }) => {
+    await page.goto('/me')
+    await expect(page.getByText('還沒有連結任何牌咖')).toBeVisible()
+    await page.getByRole('button', { name: '去連結 ›' }).click()
+    await expect(page).toHaveURL(new RegExp(`/g/${GROUP_ID}$`))
+  })
+})

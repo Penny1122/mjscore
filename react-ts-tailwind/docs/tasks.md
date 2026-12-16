@@ -233,7 +233,9 @@
 - [x] 18.5 成員頁：邀請（選角色）、改角色、移除、退出；牌群設定（名稱、看板連結）。從頭像選單的「牌群成員與設定」進入；所有成員看得到名單、可以退出，email、改角色、移除、邀請、改名、看板連結只有管理員；把自己降級、移除、作廢、關閉或重新產生看板連結前都會確認
 - [x] 18.6 依角色與記錄者顯示或隱藏編輯、刪除、記帳按鈕；紀錄明細顯示記錄者。一般成員只看得到自己記的紀錄的編輯、刪除（別人記的顯示說明），放棄牌局限開局的人與管理員，名單的新增、改名、刪除只有管理員；明細顯示「記錄者：名字」（舊資料顯示沒有記錄者，看板連結不顯示）
 - [x] 18.7 瀏覽器測試（假的 Supabase 模擬登入與角色）：登入、看板、邀請、建立牌群、成員頁、依角色隱藏按鈕之外，補上使用中被改成唯讀或移出牌群（寫入被擋下後重新讀取角色）、唯讀成員看牌局、管理員結束一般成員的牌局（紀錄算開局的人）、上一頁回到前一個牌群、邀請打開後被作廢
-- [ ] 18.8 上線：部署新前端的同時在 Supabase 執行 `0008_group_permissions.sql`，你用管理員邀請加入樹兔姆聯盟；`supabase/set-password.sql` 不再需要。Supabase → Authentication → URL Configuration 的 Redirect URLs 要加正式網址的 `https://<網域>/**`（登入後會回到 `/join/…`、`/g/…`）
+- [x] 18.7a 閒家詐胡賠莊家那份另加莊台（莊家詐胡不加）：`handReplay.ts`、計算分數對話框算式、migration `0009_false_win_dealer_tai.sql`；`0008` 補上明確的讀取授權（新的 Supabase 專案不會自動授權）
+- [x] 18.7b 牌咖連結帳號與跨牌群個人戰績（設計 `docs/personal-stats-design.md`）：migration `0010_player_links.sql`（PGlite 測試 `supabase/tests/playerLinks.test.ts`）、名單「這是我」、成員頁改對應的牌咖、`/me` 我的戰績（總覽、走勢、日曆、最近牌局、詳細數據）
+- [ ] 18.8 上線：部署新前端的同時在 Supabase 依序執行 `0008_group_permissions.sql`、`0009_false_win_dealer_tai.sql`、`0010_player_links.sql`（分開執行），你用管理員邀請加入樹兔姆聯盟；`supabase/set-password.sql` 不再需要。Supabase → Authentication → URL Configuration 的 Redirect URLs 要加正式網址的 `https://<網域>/**`（登入後會回到 `/join/…`、`/g/…`）
 
 ## 之後再做
 

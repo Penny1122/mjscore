@@ -22,6 +22,8 @@ export type GameRecord = {
   updatedAt: string
   /** 記錄者（帳號 id）；舊資料沒有 */
   createdBy?: string | null
+  /** 所屬牌群（跨牌群讀取時才有） */
+  groupId?: string
 }
 
 /** 新增或編輯時送出的內容 */
@@ -40,6 +42,8 @@ export type KnownPlayer = {
   name: string
   /** 最近一次出現在紀錄中的時間；手動新增、還沒上過桌為 null */
   lastPlayedAt: string | null
+  /** 連結的帳號（「這是我」）；沒連結為 null */
+  userId?: string | null
 }
 
 /** 逐把計台：一把的結果；false_win = 詐胡（詐胡者賠三家） */

@@ -19,6 +19,9 @@ export type ApiErrorCode =
   | 'last_admin'
   | 'invalid_role'
   | 'member_not_found'
+  | 'player_not_found'
+  | 'player_taken'
+  | 'link_conflict'
   | 'invalid_record'
   | 'invalid_name'
   | 'record_not_found'
@@ -39,6 +42,9 @@ const MESSAGES: Record<ApiErrorCode, string> = {
   last_admin: '牌群至少要有一位管理員',
   invalid_role: '角色不正確',
   member_not_found: '找不到這位成員',
+  player_not_found: '找不到這位牌咖',
+  player_taken: '這位牌咖已經連結別人了',
+  link_conflict: '這兩位牌咖連結到不同的人，不能合併',
   invalid_record: '資料不正確',
   invalid_name: '名稱需為 1 到 30 個字',
   record_not_found: '找不到這筆紀錄，可能已被刪除',
@@ -81,6 +87,8 @@ export type GroupMember = {
   role: GroupRole
   joinedAt: string
   isMe: boolean
+  /** 在這個牌群對應的牌咖 */
+  playerName: string | null
 }
 
 /** 還有效的邀請連結 */
@@ -91,6 +99,9 @@ export type GroupInvite = {
   expiresAt: string
   useCount: number
 }
+
+/** 我在某個牌群連結的牌咖 */
+export type MyPlayer = { groupId: string; groupName: string; playerName: string }
 
 /** 牌群設定（管理員） */
 export type GroupSettings = { name: string; shareToken: string | null }
@@ -124,6 +135,7 @@ const KNOWN_CODES = new Set<string>(Object.keys(MESSAGES))
 
 type RecordRow = {
   id: string
+  group_id?: string
   created_by: string | null
   date: string
   venue: string | null
@@ -134,7 +146,7 @@ type RecordRow = {
   record_players: { id: string; position: number; name: string; score: number; rounds: number }[]
 }
 
-type KnownPlayerRow = { name: string; last_played_at: string | null; created_at: string }
+type KnownPlayerRow = { name: string; last_played_at: string | null; created_at: string; user_id?: string | null }
 type VenueRow = { name: string; last_used_at: string | null; created_at: string }
 
 /** 最近用過的排前面；還沒用過的依新增時間（新到舊）排在後面 */
@@ -162,6 +174,7 @@ export function toGameRecord(row: RecordRow): GameRecord {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     createdBy: row.created_by ?? null,
+    ...(row.group_id ? { groupId: row.group_id } : {}),
   }
 }
 
@@ -232,7 +245,7 @@ const LIVE_GAME_COLUMNS =
   'id, date, venue, base_amount, tai_amount, first_dealer, seats, house_fee_mode, house_fee_amount, house_fee_times, allow_multi_win, status, created_by, created_at, updated_at, live_game_hands (hand_no, seats, result, winner_seats, tais, loser_seat, top_up)'
 
 const RECORD_COLUMNS =
-  'id, date, venue, house_fee, house_fee_in_total, created_by, created_at, updated_at, record_players (id, position, name, score, rounds)'
+  'id, group_id, date, venue, house_fee, house_fee_in_total, created_by, created_at, updated_at, record_players (id, position, name, score, rounds)'
 
 export function createApi(client: SupabaseClient) {
   /** 呼叫寫入函式。函式以 {"ok": true} 或 {"error": code} 回應 */
@@ -271,12 +284,12 @@ export function createApi(client: SupabaseClient) {
       try {
         const { data, error } = await client
           .from('known_players')
-          .select('name, last_played_at, created_at')
+          .select('name, last_played_at, created_at, user_id')
           .eq('group_id', groupId)
         if (error) throw error
         return (data as KnownPlayerRow[])
           .sort(byRecent((p) => p.last_played_at))
-          .map((p) => ({ name: p.name, lastPlayedAt: p.last_played_at }))
+          .map((p) => ({ name: p.name, lastPlayedAt: p.last_played_at, userId: p.user_id ?? null }))
       } catch (e) {
         throw toApiError(e)
       }
@@ -475,6 +488,7 @@ export function createApi(client: SupabaseClient) {
         ...m,
         email: m.email ?? null,
         avatarUrl: m.avatarUrl ?? null,
+        playerName: m.playerName ?? null,
       }))
     },
 
@@ -511,6 +525,44 @@ export function createApi(client: SupabaseClient) {
 
     async revokeInvite(inviteId: string): Promise<void> {
       await rpc('revoke_invite', { p_invite_id: inviteId })
+    },
+
+    // ---------- 牌咖連結（個人戰績） ----------
+
+    /** 把自己連到這位牌咖（本來連到別位的會改過來） */
+    async linkPlayer(groupId: string, name: string): Promise<void> {
+      await rpc('link_player', { p_group_id: groupId, p_name: name })
+    },
+
+    async unlinkPlayer(groupId: string): Promise<void> {
+      await rpc('unlink_player', { p_group_id: groupId })
+    },
+
+    /** 管理員：把牌咖連到某位成員；userId 為 null 是取消 */
+    async setPlayerLink(groupId: string, name: string, userId: string | null): Promise<void> {
+      await rpc('set_player_link', { p_group_id: groupId, p_name: name, p_user_id: userId })
+    },
+
+    async myPlayers(): Promise<MyPlayer[]> {
+      const data = await rpc('my_players', {})
+      return data.players as MyPlayer[]
+    },
+
+    /** 好幾個牌群的紀錄（個人戰績用），每筆帶 groupId */
+    async fetchRecordsInGroups(groupIds: string[]): Promise<GameRecord[]> {
+      if (groupIds.length === 0) return []
+      try {
+        const { data, error } = await client
+          .from('records')
+          .select(RECORD_COLUMNS)
+          .in('group_id', groupIds)
+          .order('date', { ascending: false })
+          .order('created_at', { ascending: false })
+        if (error) throw error
+        return (data as RecordRow[]).map(toGameRecord)
+      } catch (e) {
+        throw toApiError(e)
+      }
     },
   }
 }

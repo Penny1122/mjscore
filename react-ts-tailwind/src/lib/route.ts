@@ -3,12 +3,15 @@ import { useCallback, useEffect, useState } from 'react'
 /** 網址路徑對應的畫面（見 docs/groups-design.md〈畫面〉） */
 export type Route =
   | { name: 'home' }
-  | { name: 'group'; id: string }
+  /** record：進來直接看這筆紀錄（從個人戰績點進來，不放在網址） */
+  | { name: 'group'; id: string; record?: string }
+  | { name: 'me' }
   | { name: 'share'; token: string }
   | { name: 'join'; token: string }
 
 export function parseRoute(pathname: string): Route {
   const [, kind, value] = pathname.split('/')
+  if (kind === 'me' && !value) return { name: 'me' }
   if (value) {
     const v = decodeURIComponent(value)
     if (kind === 'g') return { name: 'group', id: v }
@@ -26,6 +29,8 @@ export function routePath(route: Route): string {
       return `/s/${encodeURIComponent(route.token)}`
     case 'join':
       return `/join/${encodeURIComponent(route.token)}`
+    case 'me':
+      return '/me'
     default:
       return '/'
   }

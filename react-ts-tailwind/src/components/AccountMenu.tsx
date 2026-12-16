@@ -25,6 +25,8 @@ type AccountMenuProps = {
   onCreate: () => void
   /** 打開目前牌群的成員與設定；不在牌群裡時沒有 */
   onOpenGroup?: () => void
+  /** 打開我的戰績（跨牌群） */
+  onOpenMe?: () => void
   onSignOut: () => void
   onClose: () => void
 }
@@ -37,6 +39,7 @@ export function AccountMenu({
   onSwitch,
   onCreate,
   onOpenGroup,
+  onOpenMe,
   onSignOut,
   onClose,
 }: AccountMenuProps) {
@@ -70,6 +73,17 @@ export function AccountMenu({
             登出
           </button>
         </div>
+
+        {onOpenMe && (
+          <button
+            type="button"
+            onClick={onOpenMe}
+            className="flex h-12 w-full items-center justify-between rounded-xl bg-emerald-400/10 px-3 text-emerald-100 active:bg-emerald-400/20"
+          >
+            <span>我的戰績</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
 
         {onOpenGroup && (
           <button
