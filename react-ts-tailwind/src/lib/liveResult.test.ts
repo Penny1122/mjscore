@@ -50,6 +50,16 @@ describe('成績統計', () => {
     expect(by.D.discards).toBe(1)
     expect(by.A).toMatchObject({ selfDraws: 1, falseWins: 1, hands: 3 })
   })
+
+  it('罰台記在被罰的人，不算把數', () => {
+    const r = replayOk(settings, [
+      { seats: SEATS, result: 'draw', wins: [], topUp: zero },
+      { seats: SEATS, result: 'penalty', wins: [{ seat: 0, tai: 1 }], loserSeat: 2, topUp: zero },
+    ])
+    const by = Object.fromEntries(playerStats(r).map((s) => [s.name, s]))
+    expect(by.C).toMatchObject({ penalties: 1, hands: 1, score: -20 })
+    expect(by.A).toMatchObject({ penalties: 0, hands: 1, score: 20 })
+  })
 })
 
 describe('結算：誰付誰', () => {

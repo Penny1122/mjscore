@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { HandResultType, LiveGameSettings, LiveHand } from '../types'
 import { amountColorClass, formatAmount } from '../lib/format'
-import { dealerBonusTai, type TableState } from '../lib/handReplay'
+import { dealerBonusTai, handLabel, type TableState } from '../lib/handReplay'
 import {
   defaultTai,
   handFromDraft,
@@ -184,7 +184,7 @@ export function ScoreDialog({
 
   return (
     <Sheet
-      title={editing ? `修改第 ${index + 1} 把` : '計算分數'}
+      title={editing ? `修改${handLabel(hands, index)}` : '計算分數'}
       footer={
         <div className="flex gap-2">
           {onDelete && (

@@ -987,6 +987,32 @@ test.describe('牌群成員與設定', () => {
   })
 })
 
+test.describe('頭像選單的邀請朋友', () => {
+  test('管理員點「邀請朋友」直接到邀請區塊，可以產生連結', async ({ page, fake }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: '帳號與牌群' }).click()
+    await page.getByRole('dialog', { name: '帳號與牌群' }).getByRole('button', { name: '邀請朋友' }).click()
+    await expect(page.getByRole('heading', { name: '牌群成員與設定' })).toBeVisible()
+    const invite = page.getByRole('region', { name: '邀請朋友' })
+    await expect(invite).toBeInViewport()
+    await invite.getByRole('button', { name: /^產生.*邀請連結$/ }).click()
+    await expect(page.getByText(/\/join\/inv-member-/).first()).toBeVisible()
+    expect(fake.invites).toHaveLength(1)
+  })
+
+  test.describe('一般成員', () => {
+    test.use({ signedInAs: MEMBER })
+
+    test('沒有「邀請朋友」', async ({ page }) => {
+      await page.goto('/')
+      await page.getByRole('button', { name: '帳號與牌群' }).click()
+      const menu = page.getByRole('dialog', { name: '帳號與牌群' })
+      await expect(menu.getByRole('button', { name: '牌群成員與設定' })).toBeVisible()
+      await expect(menu.getByRole('button', { name: '邀請朋友' })).toHaveCount(0)
+    })
+  })
+})
+
 test.describe('權限在使用中改變與其他情況', () => {
   const liveGame = (id: string, createdBy: string) => ({
     id,

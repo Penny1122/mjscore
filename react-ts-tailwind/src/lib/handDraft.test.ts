@@ -133,6 +133,12 @@ describe('previewHand', () => {
 })
 
 describe('describeHand', () => {
+  it('罰台', () => {
+    expect(describeHand(hand({ result: 'penalty', wins: [{ seat: 0, tai: 1 }], loserSeat: 1 }))).toBe(
+      `${hand({}).seats[1]}喊碰不碰 → 賠${hand({}).seats[0]} 1 台`,
+    )
+  })
+
   it('流局、自摸、放槍（多響）', () => {
     expect(describeHand(hand({}))).toBe('流局')
     expect(describeHand(hand({ result: 'self_draw', wins: [{ seat: 1, tai: 3 }] }))).toBe('南妹 3 台 自摸')

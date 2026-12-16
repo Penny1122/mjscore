@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { LiveGameSettings } from '../types'
-import type { ReplayResult } from '../lib/handReplay'
+import { countHands, type ReplayResult } from '../lib/handReplay'
 import { amountColorClass, formatAmount } from '../lib/format'
 import { HOUSE, playerStats, settle, validateFinish, type FinishInput } from '../lib/liveResult'
 import { SettleList, StatsList } from './LiveSummary'
@@ -163,7 +163,7 @@ export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinis
 
       {tab === 'stats' ? (
         <>
-          <p className="mb-2 text-center text-sm text-slate-400">目前排名・共 {replay.hands.length} 把</p>
+          <p className="mb-2 text-center text-sm text-slate-400">目前排名・共 {countHands(replay.hands.map((h) => h.hand))} 把</p>
           <StatsList stats={stats} />
         </>
       ) : (

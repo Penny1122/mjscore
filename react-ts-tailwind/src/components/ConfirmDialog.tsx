@@ -5,6 +5,8 @@ type ConfirmDialogProps = {
   confirmLabel: string
   onConfirm: () => void
   onCancel: () => void
+  /** 取消鈕的文字，預設「取消」 */
+  cancelLabel?: string
   /** danger（預設）：紅色確定鈕；primary：一般動作 */
   tone?: 'danger' | 'primary'
 }
@@ -17,6 +19,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   tone = 'danger',
+  cancelLabel = '取消',
 }: ConfirmDialogProps) {
   if (!open) return null
 
@@ -42,7 +45,7 @@ export function ConfirmDialog({
             className="h-12 rounded-xl border border-slate-700 font-medium text-slate-200 active:bg-slate-800"
             onClick={onCancel}
           >
-            取消
+            {cancelLabel}
           </button>
           <button
             type="button"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LiveGameSettings, LiveHand } from '../types'
-import { dealerBonusTai, positionLabel, replayHands } from './handReplay'
+import { countHands, dealerBonusTai, handLabel, positionLabel, replayHands } from './handReplay'
 
 const SEATS: LiveHand['seats'] = ['A', 'B', 'C', 'D']
 
@@ -293,6 +293,58 @@ describe('詐胡', () => {
       ok: false,
       message: '第 1 把：詐胡不能有放槍者',
     })
+  })
+})
+
+describe('罰台（喊碰不碰）', () => {
+  const penalty = (loserSeat: number, to: number, extra: Partial<LiveHand> = {}): LiveHand => ({
+    seats: SEATS,
+    result: 'penalty',
+    wins: [{ seat: to, tai: 1 }],
+    loserSeat,
+    topUp: noTopUp,
+    ...extra,
+  })
+
+  it('只賠被喊碰的那家，只算台數（不加底、不加莊台）', () => {
+    // 每台 20：閒家 C 喊碰不碰，賠莊家 A
+    expect(lastAmounts(settings, [draw(), penalty(2, 0)])).toEqual([20, 0, -20, 0])
+    // 莊家被罰也不加莊台
+    expect(lastAmounts(settings, [draw(), penalty(0, 1)])).toEqual([-20, 20, 0, 0])
+  })
+
+  it('不算一把：莊家、連莊、局數、東錢都不變', () => {
+    const before = replayOk(withFee(100, 3), [draw()]).next
+    const after = replayOk(withFee(100, 3), [draw(), penalty(2, 0)])
+    expect(after.next).toEqual(before)
+    expect(after.houseFeeTotal).toBe(0)
+    // 罰台後的下一把照原本的莊家與連莊計分
+    // 莊家 A 仍連一：B 自摸 0 台，莊家付 底 100 ＋ 莊台 3 × 20
+    expect(lastAmounts(settings, [draw(), penalty(2, 0), selfDraw(1, 0)])).toEqual([-160, 360, -100, -100])
+  })
+
+  it('被罰與被喊碰的人要選、不能同一位、至少 1 台、不能補東', () => {
+    expect(replayHands(settings, [{ ...penalty(2, 0), loserSeat: undefined }])).toMatchObject({
+      message: '第 1 把：請選擇喊碰不碰的人',
+    })
+    expect(replayHands(settings, [{ ...penalty(2, 0), wins: [] }])).toMatchObject({
+      message: '第 1 把：請選擇被喊碰的人',
+    })
+    expect(replayHands(settings, [penalty(2, 2)])).toMatchObject({
+      message: '第 1 把：被罰的人和被喊碰的人不能是同一位',
+    })
+    expect(replayHands(settings, [{ ...penalty(2, 0), wins: [{ seat: 0, tai: 0 }] }])).toMatchObject({
+      message: '第 1 把：罰的台數至少 1 台',
+    })
+    expect(replayHands(withFee(100, 3), [penalty(2, 0, { topUp: [0, 100, 0, 0] })])).toMatchObject({
+      message: '第 1 把：罰台不能補東',
+    })
+  })
+
+  it('列表名稱：罰台不算把數', () => {
+    const hands = [draw(), penalty(2, 0), draw()]
+    expect([0, 1, 2].map((i) => handLabel(hands, i))).toEqual(['第 1 把', '罰台', '第 2 把'])
+    expect(countHands(hands)).toBe(2)
   })
 })
 

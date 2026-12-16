@@ -171,6 +171,8 @@ export function describeHand(hand: LiveHand): string {
       return `${name(hand.loserSeat!)}放槍 → ${wins}`
     case 'false_win':
       return `${wins} 詐胡（賠三家）`
+    case 'penalty':
+      return `${name(hand.loserSeat!)}喊碰不碰 → 賠${name(hand.wins[0].seat)} ${hand.wins[0].tai} 台`
   }
 }
 

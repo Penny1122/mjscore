@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { GameRecord, LiveGame } from '../types'
-import { replayHands } from '../lib/handReplay'
+import { countHands, replayHands } from '../lib/handReplay'
 import { playerStats, rulesSummary, settle } from '../lib/liveResult'
 import { HandList, SettleList, StatsList } from './LiveSummary'
 
@@ -53,7 +53,7 @@ export function LiveRecordSection({
       <div>
         <h2 className="font-semibold text-slate-100">逐把明細</h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          共 {replay.hands.length} 把・{rulesSummary(live.settings)}
+          共 {countHands(live.hands)} 把・{rulesSummary(live.settings)}
         </p>
         {edited && (
           <p role="note" className="mt-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200">

@@ -17,6 +17,8 @@ export type PlayerStat = {
   wins: number
   discards: number
   falseWins: number
+  /** 被罰台（喊碰不碰）的次數 */
+  penalties: number
   /** 預填的將數 */
   suggestedRounds: number
 }
@@ -33,11 +35,16 @@ export function playerStats(replay: ReplayOk): PlayerStat[] {
       wins: 0,
       discards: 0,
       falseWins: 0,
+      penalties: 0,
       suggestedRounds: t.suggestedRounds,
     })
   }
   for (const { hand } of replay.hands) {
     const at = (seat: number) => stats.get(hand.seats[seat].trim())!
+    if (hand.result === 'penalty') {
+      at(hand.loserSeat!).penalties += 1
+      continue
+    }
     hand.seats.forEach((_, seat) => (at(seat).hands += 1))
     if (hand.result === 'self_draw') at(hand.wins[0].seat).selfDraws += 1
     if (hand.result === 'false_win') at(hand.wins[0].seat).falseWins += 1

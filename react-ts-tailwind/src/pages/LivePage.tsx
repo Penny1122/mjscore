@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { KnownPlayer, LiveGame, LiveHand } from '../types'
 import { amountColorClass, formatAmount, formatDate } from '../lib/format'
-import { POSITIONS_PER_JIANG, positionLabel, replayHands } from '../lib/handReplay'
+import { countHands, handLabel, POSITIONS_PER_JIANG, positionLabel, replayHands } from '../lib/handReplay'
 import {
   draftForWinner,
   draftFromHand,
@@ -11,6 +11,7 @@ import {
   type Seats,
 } from '../lib/handDraft'
 import { ScoreDialog } from '../components/ScoreDialog'
+import { PenaltyDialog } from '../components/PenaltyDialog'
 import { ResultDialog } from '../components/ResultDialog'
 import { playerStats, rulesSummary, settle, type FinishInput } from '../lib/liveResult'
 import { HandList, SettleList, StatsList } from '../components/LiveSummary'
@@ -84,7 +85,11 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
   const [pendingSeats, setPendingSeats] = useState<Seats | null>(() => loadPendingSeats(game.id))
   /** 計算分數對話框：記新的一把（index = 把數）或修改第 index 把（0 起算） */
   const [scoring, setScoring] = useState<{ index: number; initial: HandDraft } | null>(null)
+  /** 罰台對話框：新增（index = 筆數）或修改第 index 筆 */
+  const [penalty, setPenalty] = useState<{ index: number } | null>(null)
   const [adjusting, setAdjusting] = useState(false)
+  /** 剛打完的將數：跳出「第 N 將打完了」 */
+  const [jiangDone, setJiangDone] = useState<number | null>(null)
   const [confirming, setConfirming] = useState<Confirming>(null)
   const [rotation, setRotation] = useState(0)
   const [showLast, setShowLast] = useState(false)
@@ -125,19 +130,37 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
   const roundWind = WINDS[Math.floor(next.position / 4) % 4]
 
   const saveNew = async (hand: LiveHand) => {
+    const after = replayHands(settings, [...hands, hand])
     const ok = await onSaveHand(hands.length + 1, hand)
-    if (ok) changeSeats(null)
+    if (ok) {
+      changeSeats(null)
+      // 北風北換莊：這一將打完了
+      if (after.ok && after.next.jiang > next.jiang) setJiangDone(next.jiang)
+    }
     return ok
   }
   const saveScored = async (index: number, hand: LiveHand) => {
     const ok = index === hands.length ? await saveNew(hand) : await onSaveHand(index + 1, hand)
     if (ok) setScoring(null)
   }
+  const savePenalty = async (index: number, hand: LiveHand) => {
+    const ok = index === hands.length ? await saveNew(hand) : await onSaveHand(index + 1, hand)
+    if (ok) setPenalty(null)
+  }
+  /** 點逐把列表的一筆：罰台開罰台對話框，其他開計算分數 */
+  const openHand = (index: number) => {
+    if (hands[index].result === 'penalty') setPenalty({ index })
+    else setScoring({ index, initial: draftFromHand(hands[index]) })
+  }
+  const played = countHands(hands)
   const confirm = async () => {
     const c = confirming
     setConfirming(null)
     if (c?.kind === 'delete') {
-      if (await onDeleteHand(c.index + 1)) setScoring(null)
+      if (await onDeleteHand(c.index + 1)) {
+        setScoring(null)
+        setPenalty(null)
+      }
     } else if (c?.kind === 'draw') {
       await saveNew({ seats, result: 'draw', wins: [], topUp: [0, 0, 0, 0] })
     } else if (c?.kind === 'abandon') {
@@ -149,15 +172,17 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
     if (c?.kind === 'abandon') {
       return {
         title: '放棄這場牌局？',
-        message: `${hands.length > 0 ? `已記的 ${hands.length} 把會一起刪除，` : ''}不會產生紀錄，也不會算進戰績。`,
+        message: `${hands.length > 0 ? `已記的 ${played} 把${hands.length > played ? '與罰台' : ''}會一起刪除，` : ''}不會產生紀錄，也不會算進戰績。`,
         label: '放棄',
       }
     }
     const index = c?.kind === 'delete' ? c.index : 0
-    const undo = index === hands.length - 1 && scoring === null
+    const undo = index === hands.length - 1 && scoring === null && penalty === null
+    const label = handLabel(hands, index)
     return {
-      title: undo ? `復原：刪除第 ${index + 1} 把？` : `刪除第 ${index + 1} 把？`,
-      message: '後面的把號會往前補，莊家與金額會重新計算。',
+      title: undo ? `復原：刪除${label}？` : `刪除${label}？`,
+      message:
+        hands[index]?.result === 'penalty' ? '金額會重新計算。' : '後面的把號會往前補，莊家與金額會重新計算。',
       label: '刪除',
     }
   }
@@ -178,7 +203,9 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
           <span className="text-amber-300">{seats[next.dealerSeat]}</span>
           {fee.mode === 'per_jiang' && `・本將東錢 已收 ${next.houseFeeCount} / ${fee.times} 次`}
         </p>
-        <p className="text-xs text-slate-500">已記 {hands.length} 把</p>
+        <p className="text-xs text-slate-500">
+          已記 {played} 把{hands.length > played && `・罰台 ${hands.length - played} 次`}
+        </p>
       </section>
 
       {tab === 'table' && (
@@ -210,13 +237,14 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
                       data-testid="seat-stats"
                       aria-label={`自摸 ${st?.selfDraws ?? 0} 次、胡牌 ${st?.wins ?? 0} 次、放槍 ${st?.discards ?? 0} 次${
                         st?.falseWins ? `、詐胡 ${st.falseWins} 次` : ''
-                      }`}
+                      }${st?.penalties ? `、罰台 ${st.penalties} 次` : ''}`}
                       className="mt-0.5 flex justify-center gap-2.5 text-xs text-slate-400 tabular-nums"
                     >
                       <span>摸 {st?.selfDraws ?? 0}</span>
                       <span>胡 {st?.wins ?? 0}</span>
                       <span>槍 {st?.discards ?? 0}</span>
                       {st?.falseWins ? <span className="text-rose-400">詐 {st.falseWins}</span> : null}
+                      {st?.penalties ? <span className="text-rose-400">罰 {st.penalties}</span> : null}
                     </span>
                   </>
                 ),
@@ -248,6 +276,17 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
                     className="w-12 rounded-xl bg-slate-600/60 py-2 text-base leading-tight text-slate-100 active:bg-slate-500 disabled:opacity-50"
                   >
                     流<br />局
+                  </button>
+                )}
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="罰台"
+                    onClick={() => setPenalty({ index: hands.length })}
+                    className="w-12 rounded-xl bg-rose-500/20 py-2 text-base leading-tight text-rose-300 active:bg-rose-500/30 disabled:opacity-50"
+                  >
+                    罰<br />台
                   </button>
                 )}
               </>
@@ -301,7 +340,7 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
           )}
 
           {canEdit && (
-            <p className="text-center text-xs text-slate-500">點胡牌或詐胡的人開始計算分數；沒人胡點中間「流局」</p>
+            <p className="text-center text-xs text-slate-500">點胡牌或詐胡的人開始計算分數；沒人胡點中間「流局」；喊碰不碰點「罰台」</p>
           )}
 
         </>
@@ -320,7 +359,7 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
           ) : (
             <HandList
               hands={replay.hands}
-              onOpen={canEdit ? (index) => setScoring({ index, initial: draftFromHand(hands[index]) }) : undefined}
+              onOpen={canEdit ? openHand : undefined}
             />
           )}
         </section>
@@ -335,7 +374,7 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
           ) : (
             <>
               <section aria-label="本場統計" className="space-y-2">
-                <h2 className="text-sm text-slate-400">成績統計・共 {hands.length} 把</h2>
+                <h2 className="text-sm text-slate-400">成績統計・共 {played} 把</h2>
                 <StatsList stats={stats} />
               </section>
               <section aria-label="誰付誰" className="space-y-2">
@@ -385,6 +424,21 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
           onSave={(hand) => void saveScored(scoring.index, hand)}
           onCancel={() => setScoring(null)}
           onDelete={scored ? () => setConfirming({ kind: 'delete', index: scoring.index }) : undefined}
+          saveError={writeError}
+        />
+      )}
+
+      {penalty && (
+        <PenaltyDialog
+          key={`${penalty.index}-${hands.length}`}
+          settings={settings}
+          hands={hands}
+          index={penalty.index}
+          seats={penalty.index < hands.length ? (hands[penalty.index].seats as Seats) : seats}
+          busy={busy}
+          onSave={(hand) => void savePenalty(penalty.index, hand)}
+          onCancel={() => setPenalty(null)}
+          onDelete={penalty.index < hands.length ? () => setConfirming({ kind: 'delete', index: penalty.index }) : undefined}
           saveError={writeError}
         />
       )}
@@ -448,6 +502,20 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
           ))}
         </div>
       </nav>
+
+      <ConfirmDialog
+        open={jiangDone !== null && confirming === null && scoring === null}
+        title={`第 ${jiangDone ?? ''} 將打完了`}
+        message={`接下來是第 ${next.jiang} 將東起，莊：${seats[next.dealerSeat]}。要繼續打，還是結束牌局？`}
+        confirmLabel="結束牌局"
+        cancelLabel="繼續打"
+        tone="primary"
+        onCancel={() => setJiangDone(null)}
+        onConfirm={() => {
+          setJiangDone(null)
+          setShowResult({ finishing: true })
+        }}
+      />
 
       <ConfirmDialog
         open={confirming !== null}

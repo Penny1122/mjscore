@@ -15,6 +15,7 @@ import { RecordForm } from './components/RecordForm'
 import { HistoryPage } from './pages/HistoryPage'
 import { DetailPage } from './pages/DetailPage'
 import { RosterPage } from './pages/RosterPage'
+import { countHands } from './lib/handReplay'
 import { MePage } from './pages/MePage'
 import { ThemePicker } from './components/ThemePicker'
 import { OverviewPage } from './pages/OverviewPage'
@@ -34,7 +35,8 @@ type View =
   | { name: 'detail'; id: string }
   | { name: 'edit'; id: string }
   | { name: 'player'; player: string }
-  | { name: 'group' }
+  /** focus：一進來捲到邀請區塊（頭像選單的「邀請朋友」） */
+  | { name: 'group'; focus?: 'invite' }
 
 type Tab = 'overview' | 'new' | 'history' | 'roster'
 
@@ -138,7 +140,7 @@ function LiveGameCards({ games, onOpen }: { games: LiveGame[]; onOpen: (id: stri
         >
           <span className="block text-xs text-amber-300">牌局進行中</span>
           <span className="block text-sm">
-            {formatDate(g.date)}・{g.venue}・已記 {g.hands.length} 把 ›
+            {formatDate(g.date)}・{g.venue}・已記 {countHands(g.hands)} 把 ›
           </span>
         </button>
       ))}
@@ -799,6 +801,8 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
             onGroupsChanged={account.refreshGroups}
             onLeft={account.onHome}
             players={knownPlayers}
+            focus={view.name === 'group' ? view.focus : undefined}
+            key={view.name === 'group' ? (view.focus ?? 'all') : undefined}
             onLinksChanged={refresh}
           />
         ) : (
@@ -986,6 +990,14 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
               ? () => {
                   setMenuOpen(false)
                   push({ name: 'group' })
+                }
+              : undefined
+          }
+          onInvite={
+            role === 'admin'
+              ? () => {
+                  setMenuOpen(false)
+                  push({ name: 'group', focus: 'invite' })
                 }
               : undefined
           }

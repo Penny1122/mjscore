@@ -46,8 +46,11 @@ export type KnownPlayer = {
   userId?: string | null
 }
 
-/** 逐把計台：一把的結果；false_win = 詐胡（詐胡者賠三家） */
-export type HandResultType = 'discard' | 'self_draw' | 'draw' | 'false_win'
+/**
+ * 逐把計台：一把的結果；false_win = 詐胡（詐胡者賠三家）；
+ * penalty = 罰台（喊碰不碰：loserSeat 賠被喊碰的 wins[0] 台數 × 每台，不算一把、不換莊）
+ */
+export type HandResultType = 'discard' | 'self_draw' | 'draw' | 'false_win' | 'penalty'
 
 /** 逐把計台：一位胡牌者 */
 export type HandWin = {
@@ -62,9 +65,9 @@ export type LiveHand = {
   /** 這一把四個座位的人，依逆時針排列 */
   seats: [string, string, string, string]
   result: HandResultType
-  /** 流局為空、自摸 1 位、放槍 1～3 位；詐胡 1 位（詐胡者與要賠的台數） */
+  /** 流局為空、自摸 1 位、放槍 1～3 位；詐胡 1 位（詐胡者與要賠的台數）；罰台 1 位（被喊碰的人與罰的台數） */
   wins: HandWin[]
-  /** 放槍者座位；自摸、流局為 undefined */
+  /** 放槍者座位；罰台時是被罰的人；自摸、流局、詐胡為 undefined */
   loserSeat?: number
   /** 各座位這一把補東的金額（元） */
   topUp: [number, number, number, number]

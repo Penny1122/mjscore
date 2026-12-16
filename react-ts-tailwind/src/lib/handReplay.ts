@@ -19,6 +19,7 @@ export type HandTransactionReason =
   | 'house_fee_self_draw' // 自摸抽東
   | 'house_fee_top_up' // 補東
   | 'false_win' // 詐胡：詐胡者賠三家
+  | 'penalty' // 罰台：喊碰不碰的人賠被喊碰的那家
 
 export type HandTransaction = {
   /** 付款座位 */
@@ -74,6 +75,16 @@ export type ReplayResult =
       houseFeeTotal: number
     }
   | { ok: false; handNo: number | null; message: string }
+
+/** 實際打的把數（罰台不算一把） */
+export function countHands(hands: LiveHand[]): number {
+  return hands.filter((h) => h.result !== 'penalty').length
+}
+
+/** 列表上的名稱：第 N 把（不算罰台），罰台就叫「罰台」 */
+export function handLabel(hands: LiveHand[], index: number): string {
+  return hands[index]?.result === 'penalty' ? '罰台' : `第 ${countHands(hands.slice(0, index + 1))} 把`
+}
 
 /** 莊家加成台數 = 2 × 連莊 ＋ 1（連 N 拉 N） */
 export function dealerBonusTai(streak: number): number {
@@ -142,6 +153,14 @@ export function validateHand(
       if (hand.wins.length !== 1) return '詐胡只能有一位詐胡者'
       if (hand.loserSeat !== undefined) return '詐胡不能有放槍者'
       return null
+    case 'penalty':
+      // 罰台不是一把，只是一筆罰款
+      if (hand.loserSeat === undefined || !isSeat(hand.loserSeat)) return '請選擇喊碰不碰的人'
+      if (hand.wins.length !== 1) return '請選擇被喊碰的人'
+      if (hand.wins[0].seat === hand.loserSeat) return '被罰的人和被喊碰的人不能是同一位'
+      if (hand.wins[0].tai < 1) return '罰的台數至少 1 台'
+      if (hand.topUp.some((v) => v > 0)) return '罰台不能補東'
+      return null
     case 'discard': {
       if (hand.loserSeat === undefined || !isSeat(hand.loserSeat)) return '請選擇放槍者'
       if (hand.wins.length === 0) return '請選擇胡牌者'
@@ -203,6 +222,24 @@ export function scoreHand(
         const extra = seat === state.dealerSeat ? bonusTai : 0
         transactions.push({ from: cheater, to: seat, amount: payment(tai + extra), reason: 'false_win' })
       }
+    }
+  } else if (hand.result === 'penalty') {
+    // 喊碰不碰：只算台數（不加底、不加莊台），賠被喊碰的那家；牌局狀態不變
+    const amount = hand.wins[0].tai * taiAmount
+    const amounts: [number, number, number, number] = [0, 0, 0, 0]
+    amounts[hand.loserSeat!] -= amount
+    amounts[hand.wins[0].seat] += amount
+    return {
+      replayed: {
+        hand,
+        before: state,
+        dealerBonusTai: 0,
+        transactions: [{ from: hand.loserSeat!, to: hand.wins[0].seat, amount, reason: 'penalty' }],
+        amounts,
+        houseFee: 0,
+      },
+      next: state,
+      topUpSum,
     }
   }
 

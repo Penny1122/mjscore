@@ -129,6 +129,9 @@ const dr = (x: Partial<LiveHand> = {}): LiveHand => ({ seats: SEATS, result: 'dr
 const fw = (seat: number, tai: number, x: Partial<LiveHand> = {}): LiveHand => ({
   seats: SEATS, result: 'false_win', wins: [{ seat, tai }], topUp: zero, ...x,
 })
+const pn = (loserSeat: number, to: number, x: Partial<LiveHand> = {}): LiveHand => ({
+  seats: SEATS, result: 'penalty', wins: [{ seat: to, tai: 1 }], loserSeat, topUp: zero, ...x,
+})
 const passDealer = (dealer: number) => dc((dealer + 1) % 4, [[(dealer + 2) % 4, 1]])
 
 const cases: [string, LiveGameSettings, LiveHand[]][] = [
@@ -154,6 +157,8 @@ const cases: [string, LiveGameSettings, LiveHand[]][] = [
   ['名字超過 30 字', base, [dr(), dr({ seats: ['A', 'B', 'C', '一'.repeat(31)] })]],
   ['詐胡賠三家、莊家連莊', fee(100, 2), [fw(2, 3), fw(0, 0, { topUp: [0, 100, 0, 0] }), sd(0, 5)]],
   ['詐胡只能一位、不能有放槍者', base, [fw(1, 1), { ...fw(1, 1), loserSeat: 2 }]],
+  ['罰台只算台數、不算一把', fee(100, 2), [dr(), pn(2, 0), pn(0, 3), sd(1, 2), pn(1, 2)]],
+  ['罰台的人要選對、不能補東', fee(100, 2), [pn(2, 2), { ...pn(2, 0), loserSeat: undefined }, pn(2, 0, { topUp: [100, 0, 0, 0] }), { ...pn(2, 0), wins: [{ seat: 0, tai: 0 }] }]],
 ]
 
 describe('固定案例：前端與資料庫結果一致', () => {
@@ -230,6 +235,12 @@ describe('隨機牌局：前端與資料庫結果一致', () => {
         const r = rand()
         if (r < 0.15) return { seats, result: 'draw', wins: [], topUp }
         if (r < 0.2) return { seats, result: 'false_win', wins: [{ seat: int(0, 3), tai: int(0, 5) }], topUp }
+        if (r < 0.25) {
+          // 罰台：偶爾故意選同一位或帶補東
+          const loserSeat = int(0, 3)
+          const to = rand() < 0.1 ? loserSeat : pick(others([loserSeat]))
+          return { seats, result: 'penalty', wins: [{ seat: to, tai: 1 }], loserSeat, topUp: rand() < 0.1 ? topUp : [0, 0, 0, 0] }
+        }
         if (r < 0.5) {
           const seat = int(0, 3)
           return { seats, result: 'self_draw', wins: [{ seat, tai: taiFor(seat) }], topUp }

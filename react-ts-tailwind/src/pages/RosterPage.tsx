@@ -302,7 +302,7 @@ function LinkBadge({
   if (!item.linkedTo) return null
   if (item.linkedTo === myUserId) {
     return (
-      <span className="shrink-0 rounded-full bg-emerald-400/15 px-1.5 text-xs text-emerald-300" data-testid="me-badge">
+      <span className="shrink-0 rounded-full bg-emerald-400/15 px-1.5 text-xs text-emerald-400" data-testid="me-badge">
         我
       </span>
     )

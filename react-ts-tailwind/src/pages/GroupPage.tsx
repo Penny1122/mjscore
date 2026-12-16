@@ -33,6 +33,8 @@ type GroupPageProps = {
   players?: KnownPlayer[]
   /** 改了牌咖連結之後，重新讀取名單 */
   onLinksChanged?: () => Promise<void>
+  /** 一進來捲到哪個區塊 */
+  focus?: 'invite'
 }
 
 type Confirm = { title: string; message: string; label: string; run: () => Promise<void> }
@@ -46,7 +48,7 @@ const shortDate = (iso: string) => {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="space-y-2">
+    <section aria-label={title} className="scroll-mt-20 space-y-2">
       <h2 className="px-1 text-sm text-slate-400">{title}</h2>
       {children}
     </section>
@@ -91,6 +93,7 @@ export function GroupPage({
   onLeft,
   players = [],
   onLinksChanged,
+  focus,
 }: GroupPageProps) {
   const isAdmin = role === 'admin'
   const [members, setMembers] = useState<GroupMember[] | null>(null)
@@ -121,6 +124,13 @@ export function GroupPage({
       setLoadError(toApiError(e).message)
     }
   }, [api, groupId, isAdmin])
+
+  const loaded = members !== null
+  useEffect(() => {
+    if (focus === 'invite' && loaded) {
+      document.querySelector('section[aria-label="邀請朋友"]')?.scrollIntoView({ block: 'start' })
+    }
+  }, [focus, loaded])
 
   useEffect(() => {
     // load 的 setState 都在 await 之後
