@@ -306,6 +306,12 @@ export class FakeSupabase {
         return { ok: true }
       }
 
+      case 'abandon_live_game': {
+        const game = this.liveGames.find((g) => g.id === a.p_game_id && g.status === 'playing')
+        if (game) game.status = 'abandoned'
+        return { ok: true }
+      }
+
       case 'finish_live_game': {
         const game = this.liveGames.find((g) => g.id === a.p_game_id)
         if (!game) throw new Error('live_game_not_found')

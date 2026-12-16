@@ -309,3 +309,38 @@ describe('隨機牌局：前端與資料庫結果一致', () => {
     expect(rejected).toBeGreaterThan(10)
   }, 300_000)
 })
+
+describe('放棄牌局', () => {
+  it('放棄後牌局與逐把都讀不到、不能再記，也不會產生紀錄；密碼錯誤不動資料', async () => {
+    const gameId = await startGame(base, [...SEATS])
+    await saveHand(gameId, 1, dr())
+    const records = async () => (await db.query<{ n: number }>('select count(*)::int as n from public.records')).rows[0].n
+    const before = await records()
+
+    const wrong = await db.query<{ r: { error?: string } }>('select public.abandon_live_game($1, $2) as r', ['wrong', gameId])
+    expect(wrong.rows[0].r.error).toBe('invalid_password')
+
+    const res = await db.query<{ r: { ok: boolean } }>('select public.abandon_live_game($1, $2) as r', [PASSWORD, gameId])
+    expect(res.rows[0].r).toEqual({ ok: true })
+    const { rows } = await db.query<{ status: string; deleted: boolean }>(
+      'select status, deleted_at is not null as deleted from public.live_games where id = $1',
+      [gameId],
+    )
+    expect(rows[0]).toEqual({ status: 'abandoned', deleted: true })
+    expect(await records()).toBe(before)
+
+    // 唯讀（anon）看不到這場和它的逐把
+    await db.exec('set role anon')
+    try {
+      const games = await db.query('select id from public.live_games where id = $1', [gameId])
+      const hands = await db.query('select id from public.live_game_hands where game_id = $1', [gameId])
+      expect(games.rows).toHaveLength(0)
+      expect(hands.rows).toHaveLength(0)
+    } finally {
+      await db.exec('reset role')
+    }
+
+    const after = await saveHand(gameId, 2, dr())
+    expect(after.ok).toBe(false)
+  }, 60_000)
+})

@@ -15,14 +15,16 @@ type ResultDialogProps = {
   onFinish: (input: FinishInput) => void
   /** 存檔失敗的訊息 */
   saveError?: string | null
+  /** 一打開就是「結束牌局」 */
+  initialFinishing?: boolean
 }
 
 type Tab = 'stats' | 'settle'
 
 /** 本場結果：成績統計、結算（誰付誰），可結束牌局產生紀錄 */
-export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinish, saveError }: ResultDialogProps) {
+export function ResultDialog({ settings, replay, canEdit, busy, onClose, onFinish, saveError, initialFinishing = false }: ResultDialogProps) {
   const [tab, setTab] = useState<Tab>('stats')
-  const [finishing, setFinishing] = useState(false)
+  const [finishing, setFinishing] = useState(initialFinishing)
   const stats = playerStats(replay)
   const perJiang = settings.houseFee.mode === 'per_jiang'
   const transfers = settle(stats, perJiang ? replay.houseFeeTotal : 0)

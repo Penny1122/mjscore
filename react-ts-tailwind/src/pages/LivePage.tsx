@@ -12,8 +12,8 @@ import {
 } from '../lib/handDraft'
 import { ScoreDialog } from '../components/ScoreDialog'
 import { ResultDialog } from '../components/ResultDialog'
-import { rulesSummary, type FinishInput } from '../lib/liveResult'
-import { HandList } from '../components/LiveSummary'
+import { playerStats, rulesSummary, settle, type FinishInput } from '../lib/liveResult'
+import { HandList, SettleList, StatsList } from '../components/LiveSummary'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { MahjongTable } from '../components/MahjongTable'
 import { WINDS } from '../lib/liveSetup'
@@ -31,9 +31,20 @@ type LivePageProps = {
   onFinish: (input: FinishInput) => void
   /** 最近一次寫入失敗的訊息 */
   writeError?: string | null
+  /** 放棄這場，不產生紀錄 */
+  onAbandon: () => void
 }
 
-type Confirming = { kind: 'delete'; index: number } | { kind: 'draw' } | null
+type LiveTab = 'table' | 'hands' | 'stats'
+
+/** 牌局畫面下方的分頁（取代 App 的導覽列） */
+const LIVE_TABS: { value: LiveTab; label: string; icon: string }[] = [
+  { value: 'table', label: '牌桌', icon: 'M9 3h6v6H9zM3 9h6v6H3zM15 9h6v6h-6zM9 15h6v6H9z' },
+  { value: 'hands', label: '逐把紀錄', icon: 'M4 6h16M4 12h16M4 18h10' },
+  { value: 'stats', label: '本場統計', icon: 'M3 20h18M6 20V11M11 20V5M16 20v-6M21 20V9' },
+]
+
+type Confirming = { kind: 'delete'; index: number } | { kind: 'draw' } | { kind: 'abandon' } | null
 
 function ToolButton({
   icon,
@@ -64,7 +75,7 @@ function ToolButton({
 const circle =
   'flex size-20 flex-col items-center justify-center rounded-full border-4 text-center text-sm leading-tight'
 
-export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDeleteHand, onFinish, writeError }: LivePageProps) {
+export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDeleteHand, onFinish, writeError, onAbandon }: LivePageProps) {
   const { settings, hands } = game
   const fee = settings.houseFee
   const lastSeats = (hands.at(-1)?.seats ?? game.seats) as Seats
@@ -75,7 +86,9 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
   const [confirming, setConfirming] = useState<Confirming>(null)
   const [rotation, setRotation] = useState(0)
   const [showLast, setShowLast] = useState(false)
-  const [showResult, setShowResult] = useState(false)
+  /** 本場結果對話框；finishing = 直接打開「結束牌局」 */
+  const [showResult, setShowResult] = useState<null | { finishing: boolean }>(null)
+  const [tab, setTab] = useState<LiveTab>('table')
 
   const replay = replayHands(settings, hands)
   if (!replay.ok) {
@@ -96,6 +109,9 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
 
   const { next } = replay
   const lastHand = replay.hands.at(-1)
+  /** 整場累計的自摸、胡牌、放槍次數（座位上顯示） */
+  const stats = playerStats(replay)
+  const statsByName = new Map(stats.map((s) => [s.name, s]))
   const scoreOf = (name: string) => {
     if (!showLast) return replay.totals.find((t) => t.name === name)?.score ?? 0
     if (!lastHand) return 0
@@ -122,8 +138,28 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
       if (await onDeleteHand(c.index + 1)) setScoring(null)
     } else if (c?.kind === 'draw') {
       await saveNew({ seats, result: 'draw', wins: [], topUp: [0, 0, 0, 0] })
+    } else if (c?.kind === 'abandon') {
+      onAbandon()
     }
   }
+  const confirmText = (c: Confirming): { title: string; message: string; label: string } => {
+    if (c?.kind === 'draw') return { title: '記一把流局？', message: `莊家 ${seats[next.dealerSeat]} 連莊。`, label: '流局' }
+    if (c?.kind === 'abandon') {
+      return {
+        title: '放棄這場牌局？',
+        message: `${hands.length > 0 ? `已記的 ${hands.length} 把會一起刪除，` : ''}不會產生紀錄，也不會算進戰績。`,
+        label: '放棄',
+      }
+    }
+    const index = c?.kind === 'delete' ? c.index : 0
+    const undo = index === hands.length - 1 && scoring === null
+    return {
+      title: undo ? `復原：刪除第 ${index + 1} 把？` : `刪除第 ${index + 1} 把？`,
+      message: '後面的把號會往前補，莊家與金額會重新計算。',
+      label: '刪除',
+    }
+  }
+  const confirmShown = confirmText(confirming)
   const scored = scoring && scoring.index < hands.length ? replay.hands[scoring.index] : null
 
   return (
@@ -140,136 +176,199 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
           <span className="text-amber-300">{seats[next.dealerSeat]}</span>
           {fee.mode === 'per_jiang' && `・本將東錢 已收 ${next.houseFeeCount} / ${fee.times} 次`}
         </p>
+        <p className="text-xs text-slate-500">已記 {hands.length} 把</p>
       </section>
 
-      <div className="grid grid-cols-4 border-y border-slate-800 py-1" role="toolbar" aria-label="牌局工具">
-        <ToolButton
-          icon="↶"
-          label="復原操作"
-          disabled={!canEdit || hands.length === 0 || busy}
-          onClick={() => setConfirming({ kind: 'delete', index: hands.length - 1 })}
-        />
-        <ToolButton icon="⇄" label="調整位置" disabled={!canEdit} onClick={() => setAdjusting(true)} />
-        <ToolButton icon="⟳" label="旋轉視角" onClick={() => setRotation((r) => (r + 1) % 4)} />
-        <ToolButton icon="∑" label="統計/結算" disabled={hands.length === 0} onClick={() => setShowResult(true)} />
-      </div>
+      {tab === 'table' && (
+        <>
+          <div className="grid grid-cols-4 border-y border-slate-800 py-1" role="toolbar" aria-label="牌局工具">
+            <ToolButton
+              icon="↶"
+              label="復原操作"
+              disabled={!canEdit || hands.length === 0 || busy}
+              onClick={() => setConfirming({ kind: 'delete', index: hands.length - 1 })}
+            />
+            <ToolButton icon="⇄" label="調整位置" disabled={!canEdit} onClick={() => setAdjusting(true)} />
+            <ToolButton icon="⟳" label="旋轉視角" onClick={() => setRotation((r) => (r + 1) % 4)} />
+            <ToolButton icon="∑" label="統計/結算" disabled={hands.length === 0} onClick={() => setShowResult({ finishing: false })} />
+          </div>
 
-      <MahjongTable
-        seats={seats.map((name) => {
-          const score = scoreOf(name)
-          return {
-            name,
-            detail: (
-              <span className={`text-lg font-semibold tabular-nums ${amountColorClass(score)}`}>
-                {formatAmount(score)}
-              </span>
-            ),
-          }
-        })}
-        dealerSeat={next.dealerSeat}
-        streak={next.streak}
-        rotation={rotation}
-        label={canEdit ? '記一把' : undefined}
-        onSeatClick={
-          canEdit
-            ? (seat) =>
-                setScoring({ index: hands.length, initial: draftForWinner(seat, next.dealerSeat, next.streak) })
-            : undefined
-        }
-        center={
-          <>
-            <span
-              className="flex size-12 items-center justify-center rounded-xl bg-slate-700 text-2xl font-bold"
-              aria-label={`${roundWind}風圈`}
+          <MahjongTable
+            seats={seats.map((name) => {
+              const score = scoreOf(name)
+              const st = statsByName.get(name.trim())
+              return {
+                name,
+                detail: (
+                  <>
+                    <span className={`block text-lg font-semibold tabular-nums ${amountColorClass(score)}`}>
+                      {formatAmount(score)}
+                    </span>
+                    <span
+                      data-testid="seat-stats"
+                      aria-label={`自摸 ${st?.selfDraws ?? 0} 次、胡牌 ${st?.wins ?? 0} 次、放槍 ${st?.discards ?? 0} 次${
+                        st?.falseWins ? `、詐胡 ${st.falseWins} 次` : ''
+                      }`}
+                      className="mt-0.5 flex justify-center gap-2.5 text-xs text-slate-400 tabular-nums"
+                    >
+                      <span>摸 {st?.selfDraws ?? 0}</span>
+                      <span>胡 {st?.wins ?? 0}</span>
+                      <span>槍 {st?.discards ?? 0}</span>
+                      {st?.falseWins ? <span className="text-rose-400">詐 {st.falseWins}</span> : null}
+                    </span>
+                  </>
+                ),
+              }
+            })}
+            dealerSeat={next.dealerSeat}
+            streak={next.streak}
+            rotation={rotation}
+            label={canEdit ? '記一把' : undefined}
+            onSeatClick={
+              canEdit
+                ? (seat) =>
+                    setScoring({ index: hands.length, initial: draftForWinner(seat, next.dealerSeat, next.streak) })
+                : undefined
+            }
+            center={
+              <>
+                <span
+                  className="flex size-12 items-center justify-center rounded-xl bg-slate-700 text-2xl font-bold"
+                  aria-label={`${roundWind}風圈`}
+                >
+                  {roundWind}
+                </span>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirming({ kind: 'draw' })}
+                    className="w-12 rounded-xl bg-slate-600/60 py-2 text-base leading-tight text-slate-100 active:bg-slate-500 disabled:opacity-50"
+                  >
+                    流<br />局
+                  </button>
+                )}
+              </>
+            }
+            bottomLeft={
+              <button
+                type="button"
+                aria-label={`顯示模式：${showLast ? '上一把' : '累計'}`}
+                onClick={() => setShowLast((v) => !v)}
+                className={`${circle} border-slate-600 bg-slate-800 text-slate-200 active:bg-slate-700`}
+              >
+                <span className="text-xs text-slate-400">顯示</span>
+                {showLast ? '上一把' : '累計'}
+              </button>
+            }
+            bottomRight={
+              fee.mode === 'per_jiang' ? (
+                <div
+                  className={`${circle} border-amber-500/50 bg-amber-500/10 text-amber-100`}
+                  data-testid="house-fee-total"
+                >
+                  <span className="text-xs text-amber-300">東錢</span>
+                  <span className="text-base font-semibold tabular-nums">{replay.houseFeeTotal}</span>
+                </div>
+              ) : undefined
+            }
+          />
+
+          {(benched.length > 0 || seats !== lastSeats) && (
+            <div className="space-y-1 text-center text-sm">
+              {benched.length > 0 && (
+                <p className="text-slate-400" data-testid="benched">
+                  已下桌：
+                  {benched.map((t, i) => (
+                    <span key={t.name}>
+                      {i > 0 && '、'}
+                      {t.name} <span className={amountColorClass(t.score)}>{formatAmount(t.score)}</span>
+                    </span>
+                  ))}
+                </p>
+              )}
+              {seats !== lastSeats && (
+                <p className="text-xs text-cyan-300">
+                  已調整位置，下一把生效。
+                  <button type="button" className="ml-2 underline" onClick={() => changeSeats(null)}>
+                    還原
+                  </button>
+                </p>
+              )}
+            </div>
+          )}
+
+          {canEdit && (
+            <p className="text-center text-xs text-slate-500">點胡牌或詐胡的人開始計算分數；沒人胡點中間「流局」</p>
+          )}
+
+        </>
+      )}
+
+      {tab === 'hands' && (
+        <section aria-label="逐把紀錄">
+          <div className="mb-2 flex items-baseline justify-between">
+            <h2 className="text-sm text-slate-400">逐把紀錄</h2>
+            {canEdit && hands.length > 0 && <span className="text-xs text-slate-500">點一把可修改</span>}
+          </div>
+          {hands.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-slate-800 p-4 text-center text-sm text-slate-500">
+              還沒有記任何一把
+            </p>
+          ) : (
+            <HandList
+              hands={replay.hands}
+              onOpen={canEdit ? (index) => setScoring({ index, initial: draftFromHand(hands[index]) }) : undefined}
+            />
+          )}
+        </section>
+      )}
+
+      {tab === 'stats' && (
+        <>
+          {hands.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-slate-800 p-4 text-center text-sm text-slate-500">
+              還沒有記任何一把
+            </p>
+          ) : (
+            <>
+              <section aria-label="本場統計" className="space-y-2">
+                <h2 className="text-sm text-slate-400">成績統計・共 {hands.length} 把</h2>
+                <StatsList stats={stats} />
+              </section>
+              <section aria-label="誰付誰" className="space-y-2">
+                <h2 className="text-sm text-slate-400">結算</h2>
+                <SettleList transfers={settle(stats, fee.mode === 'per_jiang' ? replay.houseFeeTotal : 0)} />
+              </section>
+            </>
+          )}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 text-sm text-slate-400">
+            {rulesSummary(settings)}
+          </section>
+          {canEdit && hands.length > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setShowResult({ finishing: true })}
+              className="h-12 w-full rounded-xl bg-cyan-400 font-semibold text-slate-950 active:bg-cyan-300 disabled:opacity-60"
             >
-              {roundWind}
-            </span>
-            {canEdit && (
+              結束牌局…
+            </button>
+          )}
+          {canEdit && (
+            <div className="text-center">
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setConfirming({ kind: 'draw' })}
-                className="w-12 rounded-xl bg-slate-600/60 py-2 text-base leading-tight text-slate-100 active:bg-slate-500 disabled:opacity-50"
+                onClick={() => setConfirming({ kind: 'abandon' })}
+                className="h-11 px-4 text-sm text-rose-400 underline-offset-4 active:underline disabled:opacity-50"
               >
-                流<br />局
+                放棄這場牌局
               </button>
-            )}
-          </>
-        }
-        bottomLeft={
-          <button
-            type="button"
-            aria-label={`顯示模式：${showLast ? '上一把' : '累計'}`}
-            onClick={() => setShowLast((v) => !v)}
-            className={`${circle} border-slate-600 bg-slate-800 text-slate-200 active:bg-slate-700`}
-          >
-            <span className="text-xs text-slate-400">顯示</span>
-            {showLast ? '上一把' : '累計'}
-          </button>
-        }
-        bottomRight={
-          fee.mode === 'per_jiang' ? (
-            <div
-              className={`${circle} border-amber-500/50 bg-amber-500/10 text-amber-100`}
-              data-testid="house-fee-total"
-            >
-              <span className="text-xs text-amber-300">東錢</span>
-              <span className="text-base font-semibold tabular-nums">{replay.houseFeeTotal}</span>
             </div>
-          ) : undefined
-        }
-      />
-
-      {(benched.length > 0 || seats !== lastSeats) && (
-        <div className="space-y-1 text-center text-sm">
-          {benched.length > 0 && (
-            <p className="text-slate-400" data-testid="benched">
-              已下桌：
-              {benched.map((t, i) => (
-                <span key={t.name}>
-                  {i > 0 && '、'}
-                  {t.name} <span className={amountColorClass(t.score)}>{formatAmount(t.score)}</span>
-                </span>
-              ))}
-            </p>
           )}
-          {seats !== lastSeats && (
-            <p className="text-xs text-cyan-300">
-              已調整位置，下一把生效。
-              <button type="button" className="ml-2 underline" onClick={() => changeSeats(null)}>
-                還原
-              </button>
-            </p>
-          )}
-        </div>
+        </>
       )}
-
-      {canEdit && (
-        <p className="text-center text-xs text-slate-500">點胡牌或詐胡的人開始計算分數；沒人胡點中間「流局」</p>
-      )}
-
-      <section aria-label="逐把紀錄">
-        <div className="mb-2 flex items-baseline justify-between">
-          <h2 className="text-sm text-slate-400">逐把紀錄</h2>
-          <span className="text-xs text-slate-500">
-            已記 {hands.length} 把{canEdit && hands.length > 0 && '・點一把可修改'}
-          </span>
-        </div>
-        {hands.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-slate-800 p-4 text-center text-sm text-slate-500">
-            還沒有記任何一把
-          </p>
-        ) : (
-          <HandList
-            hands={replay.hands}
-            onOpen={canEdit ? (index) => setScoring({ index, initial: draftFromHand(hands[index]) }) : undefined}
-          />
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 text-sm text-slate-400">
-        {rulesSummary(settings)}
-      </section>
 
       {scoring && (
         <ScoreDialog
@@ -294,7 +393,8 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
           replay={replay}
           canEdit={canEdit}
           busy={busy}
-          onClose={() => setShowResult(false)}
+          onClose={() => setShowResult(null)}
+          initialFinishing={showResult.finishing}
           onFinish={onFinish}
           saveError={writeError}
         />
@@ -316,21 +416,42 @@ export function LivePage({ game, canEdit, busy, knownPlayers, onSaveHand, onDele
         />
       )}
 
+      <nav
+        aria-label="牌局分頁"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-800 bg-slate-950 pb-[env(safe-area-inset-bottom,0px)]"
+      >
+        <div className="mx-auto grid h-[var(--nav-h)] max-w-xl grid-cols-3">
+          {LIVE_TABS.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              onClick={() => {
+                setTab(t.value)
+                window.scrollTo({ top: 0 })
+              }}
+              aria-current={tab === t.value ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 text-xs ${
+                tab === t.value ? 'text-cyan-300' : 'text-slate-500'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                className="size-6 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round]"
+              >
+                <path d={t.icon} />
+              </svg>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
       <ConfirmDialog
         open={confirming !== null}
-        title={
-          confirming?.kind === 'draw'
-            ? '記一把流局？'
-            : confirming?.kind === 'delete' && confirming.index === hands.length - 1 && scoring === null
-              ? `復原：刪除第 ${confirming.index + 1} 把？`
-              : `刪除第 ${(confirming?.kind === 'delete' ? confirming.index : 0) + 1} 把？`
-        }
-        message={
-          confirming?.kind === 'draw'
-            ? `莊家 ${seats[next.dealerSeat]} 連莊。`
-            : '後面的把號會往前補，莊家與金額會重新計算。'
-        }
-        confirmLabel={confirming?.kind === 'draw' ? '流局' : '刪除'}
+        title={confirmShown.title}
+        message={confirmShown.message}
+        confirmLabel={confirmShown.label}
         onConfirm={() => void confirm()}
         onCancel={() => setConfirming(null)}
       />

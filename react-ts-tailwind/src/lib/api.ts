@@ -355,6 +355,11 @@ export function createApi(client: SupabaseClient) {
       await rpc('delete_hand', { p_password: password, p_game_id: gameId, p_hand_no: handNo })
     },
 
+    /** 放棄這場：不產生紀錄，牌局與逐把從畫面上消失（資料庫軟刪除） */
+    async abandonLiveGame(password: string, gameId: string): Promise<void> {
+      await rpc('abandon_live_game', { p_password: password, p_game_id: gameId })
+    },
+
     /** 結束牌局：依重播結果產生一筆紀錄，回傳紀錄 id */
     async finishLiveGame(password: string, gameId: string, input: FinishInput): Promise<string> {
       const data = await rpc('finish_live_game', {

@@ -26,10 +26,18 @@ async function unlock(page: Page) {
   await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
 }
 
-/** 逐把計台從總覽進去 */
+const recordMode = (page: Page, name: '只記結果' | '逐把計台') =>
+  page.getByRole('radiogroup', { name: '記錄方式' }).getByRole('radio', { name: new RegExp(`^${name}`) })
+
+/** 牌局畫面下方的分頁 */
+async function liveTab(page: Page, name: '牌桌' | '逐把紀錄' | '本場統計') {
+  await page.getByRole('navigation', { name: '牌局分頁' }).getByRole('button', { name }).click()
+}
+
+/** 逐把計台從新增紀錄頁選「逐把計台」進去 */
 async function startNewGame(page: Page) {
-  await nav(page).getByRole('button', { name: '總覽' }).click()
-  await page.getByRole('button', { name: '＋ 逐把計台（開新牌局）' }).click()
+  await nav(page).getByRole('button', { name: '新增紀錄' }).click()
+  await recordMode(page, '逐把計台').click()
 }
 
 const openPlayingGame = (page: Page) =>
@@ -154,10 +162,12 @@ test.describe('逐把計台：開局', () => {
     await page.getByRole('button', { name: '開始牌局' }).click()
     await expect(page.getByRole('heading', { name: '牌局進行中' })).toBeVisible()
 
-    // 返回回到總覽，看得到進行中的牌局
+    // 返回回到新增紀錄：上方看得到進行中的牌局，預設又是只記結果；再開新牌局時記得上次的設定
     await page.getByRole('button', { name: '返回' }).click()
-    await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
-    await page.getByRole('button', { name: '＋ 逐把計台（開新牌局）' }).click()
+    await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /牌局進行中/ })).toBeVisible()
+    await expect(recordMode(page, '只記結果')).toHaveAttribute('aria-checked', 'true')
+    await recordMode(page, '逐把計台').click()
     await expect(page.locator('#live-base')).toHaveValue('30')
 
     await nav(page).getByRole('button', { name: '總覽' }).click()
@@ -227,7 +237,9 @@ test.describe('逐把計台：記一把', () => {
     await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東二')
     await expect(page.getByLabel('牌局狀態')).toContainText('莊：小美')
     await expect(page.getByLabel('牌局狀態')).toContainText('已收 1 / 2 次')
+    await liveTab(page, '逐把紀錄')
     await expect(page.getByRole('button', { name: '第 1 把：小美 2 台 自摸' })).toBeVisible()
+    await liveTab(page, '牌桌')
 
     // 第 2 把：阿明放槍，老王 0 台、阿華 1 台（雙響）
     d = await scoreFor(page, '老王')
@@ -245,6 +257,11 @@ test.describe('逐把計台：記一把', () => {
     await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東三')
     await expect(seatCard(page, '阿明')).toContainText('-380')
     await expect(seatCard(page, '阿華')).toContainText('-20')
+    // 座位上顯示整場的自摸、胡牌、放槍次數
+    await expect(seatCard(page, '小美').getByTestId('seat-stats')).toHaveText('摸 1胡 0槍 0')
+    await expect(seatCard(page, '阿明').getByTestId('seat-stats')).toHaveAccessibleName('自摸 0 次、胡牌 0 次、放槍 1 次')
+    await expect(seatCard(page, '老王').getByTestId('seat-stats')).toHaveText('摸 0胡 1槍 0')
+    await expect(seatCard(page, '阿華').getByTestId('seat-stats')).toHaveText('摸 0胡 1槍 0')
     // 莊家換成老王：老王是東，逆時針阿華南、阿明西、小美北
     await expect(seatCard(page, '老王')).toHaveAccessibleName('記一把：東家 老王（莊）')
     await expect(seatCard(page, '阿明')).toHaveAccessibleName('記一把：西家 阿明')
@@ -260,12 +277,15 @@ test.describe('逐把計台：記一把', () => {
     })
 
     // 修改第 1 把成 3 台
+    await liveTab(page, '逐把紀錄')
     await page.getByRole('button', { name: /第 1 把：/ }).click()
     const edit = dialog(page, '修改第 1 把')
     await edit.getByLabel('小美的台數', { exact: true }).fill('3')
     await edit.getByRole('button', { name: '確定' }).click()
     await expect(page.getByRole('button', { name: '第 1 把：小美 3 台 自摸' })).toBeVisible()
+    await liveTab(page, '牌桌')
     await expect(seatCard(page, '小美')).toContainText('+400')
+    await liveTab(page, '逐把紀錄')
 
     // 刪除第 2 把
     await page.getByRole('button', { name: /第 2 把：/ }).click()
@@ -301,6 +321,7 @@ test.describe('逐把計台：記一把', () => {
     await expect(page.getByText('已記 2 把')).toBeVisible()
 
     // 第 1 把改成小美詐胡：阿明連莊，第 2 把變成莊家胡 0 台
+    await liveTab(page, '逐把紀錄')
     await page.getByRole('button', { name: /第 1 把：/ }).click()
     const edit = dialog(page, '修改第 1 把')
     await method(edit, '詐胡')
@@ -325,7 +346,7 @@ test.describe('逐把計台：記一把', () => {
     await page.getByRole('button', { name: '復原操作' }).click()
     await expect(page.getByRole('alertdialog')).toContainText('復原：刪除第 1 把？')
     await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click()
-    await expect(page.getByText('還沒有記任何一把')).toBeVisible()
+    await expect(page.getByText('已記 0 把')).toBeVisible()
     expect(fake.liveGames[0].live_game_hands).toHaveLength(0)
 
     // 旋轉視角：原本在上方的阿明轉到左邊（只改畫面，不改座位）
@@ -350,9 +371,10 @@ test.describe('逐把計台：記一把', () => {
 
     await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東起連一')
     await expect(page.getByLabel('牌局狀態')).toContainText('已收 2 / 2 次')
-    await expect(page.getByRole('button', { name: /第 1 把：老王 1 台 詐胡（賠三家）/ })).toContainText('東錢 200')
     await expect(seatCard(page, '老王')).toContainText('-360')
     await expect(seatCard(page, '阿華')).toContainText('-80')
+    await liveTab(page, '逐把紀錄')
+    await expect(page.getByRole('button', { name: /第 1 把：老王 1 台 詐胡（賠三家）/ })).toContainText('東錢 200')
     expect(fake.liveGames[0].live_game_hands[0]).toMatchObject({
       result: 'false_win',
       winner_seats: [2],
@@ -435,6 +457,30 @@ test.describe('逐把計台：記一把', () => {
     await expect(page.getByRole('button', { name: /牌局進行中/ })).toHaveCount(0)
   })
 
+  test('放棄這場牌局：確認後回總覽，不產生紀錄', async ({ page, fake }) => {
+    await openSeededGame(page)
+    const d = await scoreFor(page, '小美')
+    await method(d, '自摸')
+    await d.getByRole('button', { name: '確定' }).click()
+    await expect(page.getByText('已記 1 把')).toBeVisible()
+
+    // 放棄在本場統計分頁最下面；先取消一次，牌局還在
+    await liveTab(page, '本場統計')
+    await page.getByRole('button', { name: '放棄這場牌局' }).click()
+    const confirm = page.getByRole('alertdialog')
+    await expect(confirm).toContainText('放棄這場牌局？')
+    await expect(confirm).toContainText('已記的 1 把會一起刪除，不會產生紀錄，也不會算進戰績。')
+    await confirm.getByRole('button', { name: '取消' }).click()
+    expect(fake.rpcCalls).not.toContain('abandon_live_game')
+
+    await page.getByRole('button', { name: '放棄這場牌局' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '放棄' }).click()
+    await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /牌局進行中/ })).toHaveCount(0)
+    expect(fake.liveGames[0].status).toBe('abandoned')
+    expect(fake.records).toHaveLength(0)
+  })
+
   test('調整位置：更換玩家、交換座位從下一把生效，下桌的人保留輸贏', async ({ page, fake }) => {
     await openSeededGame(page)
     const d = await scoreFor(page, '阿華')
@@ -459,8 +505,14 @@ test.describe('逐把計台：記一把', () => {
 
     // 阿明和老王交換座位
     await adjust.getByRole('button', { name: /調整位置：.*阿明/ }).click()
+    await expect(adjust.getByTestId('swap-icon')).toHaveCount(0)
     await adjust.getByRole('button', { name: '交換座位' }).click()
+    // 其他三個座位出現交換圖示，自己沒有
+    await expect(adjust.getByTestId('swap-icon')).toHaveCount(3)
+    await expect(adjust.getByRole('button', { name: /調整位置：.*阿明$/ })).toBeVisible()
+    await expect(adjust.getByRole('button', { name: /調整位置：.*老王，可交換$/ })).toBeVisible()
     await adjust.getByRole('button', { name: /調整位置：.*老王/ }).click()
+    await expect(adjust.getByTestId('swap-icon')).toHaveCount(0)
     await adjust.getByRole('button', { name: '儲存變更' }).click()
     await expect(page.getByText('已調整位置，下一把生效。')).toBeVisible()
 
@@ -535,6 +587,7 @@ test.describe('逐把計台：規則', () => {
     await d.getByRole('button', { name: '確定' }).click()
 
     await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東起連一')
+    await liveTab(page, '逐把紀錄')
     await expect(page.getByRole('button', { name: '第 1 把：阿華放槍 → 小美 0 台、阿明 1 台、老王 0 台' })).toBeVisible()
     expect(fake.liveGames[0].live_game_hands[0]).toMatchObject({ loser_seat: 3, winner_seats: [1, 0, 2], tais: [0, 1, 0] })
   })
@@ -553,6 +606,7 @@ test.describe('逐把計台：規則', () => {
     }
     await expect(page.getByLabel('牌局狀態')).toContainText('已收 2 / 2 次')
     await expect(page.getByTestId('house-fee-total')).toContainText('200')
+    await liveTab(page, '逐把紀錄')
     await expect(page.getByRole('button', { name: /^第 1 把：/ })).toContainText('東錢 100')
     await expect(page.getByRole('button', { name: /^第 3 把：/ })).not.toContainText('東錢')
   })
@@ -570,6 +624,7 @@ test.describe('逐把計台：規則', () => {
     await openSeededGame(page)
     await expect(page.getByTestId('live-position')).toHaveText('第 2 將 東起')
     await expect(page.getByLabel('牌局狀態')).toContainText('已收 0 / 2 次')
+    await liveTab(page, '逐把紀錄')
     await expect(page.getByRole('button', { name: /^第 16 把：/ })).toContainText('第 1 將 北底')
   })
 
@@ -583,7 +638,7 @@ test.describe('逐把計台：規則', () => {
     await expect(d.getByRole('alert')).toContainText('存檔失敗：')
     await expect(d).toBeVisible()
     expect(fake.liveGames[0].live_game_hands).toHaveLength(0)
-    await expect(page.getByText('還沒有記任何一把')).toBeVisible()
+    await expect(page.getByText('已記 0 把')).toBeVisible()
 
     // 恢復連線後再按一次就存進去
     await page.unroute('**/rest/v1/rpc/save_hand')
@@ -616,10 +671,22 @@ test.describe('逐把計台：切換', () => {
     await expect(page.getByText('阿明').first()).toBeVisible()
   })
 
-  test('新增紀錄頁維持原本的只記結果，沒有逐把計台', async ({ page }) => {
+  test('新增紀錄頁預設只記結果（原本的表單）；切到逐把計台再切回來，已填的內容還在', async ({ page }) => {
     await unlock(page)
+    await expect(recordMode(page, '只記結果')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByLabel('第 1 位玩家名字')).toBeVisible()
-    await expect(page.getByText('逐把計台')).toHaveCount(0)
+    await expect(page.locator('#live-base')).toBeHidden()
+    await page.getByLabel('第 1 位玩家名字').fill('阿明')
+
+    await recordMode(page, '逐把計台').click()
+    await expect(page.getByLabel('第 1 位玩家名字')).toBeHidden()
+    await expect(page.locator('#live-base')).toBeVisible()
+
+    await recordMode(page, '只記結果').click()
+    await expect(page.getByLabel('第 1 位玩家名字')).toHaveValue('阿明')
+    // 總覽不再有開新牌局的按鈕
+    await nav(page).getByRole('button', { name: '總覽' }).click()
+    await expect(page.getByRole('button', { name: /逐把計台/ })).toHaveCount(0)
   })
 
   test('唯讀時總覽看得到進行中的牌局，但不能開新牌局或記一把', async ({ page, fake }) => {
@@ -632,7 +699,15 @@ test.describe('逐把計台：切換', () => {
     await expect(page.getByRole('button', { name: /^記一把：/ })).toHaveCount(0)
     await expect(page.getByRole('group', { name: /^東家 阿明/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /^流\s*局$/ })).toHaveCount(0)
+    await liveTab(page, '本場統計')
+    await expect(page.getByRole('button', { name: '放棄這場牌局' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '結束牌局…' })).toHaveCount(0)
+    await liveTab(page, '逐把紀錄')
     await expect(page.getByText('還沒有記任何一把')).toBeVisible()
+    // 牌局裡看不到原本的導覽列；返回才出去
+    await expect(page.getByRole('button', { name: '歷史紀錄' })).toHaveCount(0)
+    await page.getByRole('button', { name: '返回' }).click()
+    await expect(nav(page).getByRole('button', { name: '歷史紀錄' })).toBeVisible()
   })
 
   test('紀錄明細：唯讀也看得到逐把；紀錄改過會提示；手動新增的紀錄沒有逐把明細', async ({ page, fake }) => {

@@ -11,6 +11,8 @@ export type TableSeat = {
   /** 名字下方，例如輸贏 */
   detail?: ReactNode
   selected?: boolean
+  /** 交換座位時，可以點來交換的座位顯示 ⇄ */
+  swapTarget?: boolean
 }
 
 type MahjongTableProps = {
@@ -56,10 +58,19 @@ export function MahjongTable({
           </span>
         )}
         <span className="absolute top-1.5 left-2 text-xs text-slate-500">{wind}</span>
+        {s.swapTarget && (
+          <span
+            aria-hidden="true"
+            data-testid="swap-icon"
+            className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-full bg-cyan-400/15 text-base text-cyan-300 ring-1 ring-cyan-400/50"
+          >
+            ⇄
+          </span>
+        )}
         {s.name ? (
           <>
             <span className="block max-w-full truncate px-1 text-base font-medium text-slate-100">{s.name}</span>
-            {s.detail !== undefined && <span className="mt-0.5 block">{s.detail}</span>}
+            {s.detail !== undefined && <span className="mt-0.5 block w-full">{s.detail}</span>}
           </>
         ) : (
           <span className="block text-sm text-slate-400">
@@ -68,14 +79,16 @@ export function MahjongTable({
         )}
       </>
     )
-    const cls = `relative flex h-24 w-full flex-col items-center justify-center rounded-2xl border text-center ${
+    const cls = `relative flex min-h-24 w-full flex-col py-3 items-center justify-center rounded-2xl border text-center ${
       s.selected
         ? 'border-cyan-400 bg-cyan-400/15 ring-2 ring-cyan-400/40'
-        : s.name
+        : s.swapTarget
+          ? 'border-dashed border-cyan-500/60 bg-slate-900'
+          : s.name
           ? 'border-slate-700 bg-slate-900'
           : 'border-dashed border-slate-600 bg-slate-900/40'
     }`
-    const name = `${label ? `${label}：` : ''}${wind}家 ${s.name ?? '空位'}${isDealer ? '（莊）' : ''}`
+    const name = `${label ? `${label}：` : ''}${wind}家 ${s.name ?? '空位'}${isDealer ? '（莊）' : ''}${s.swapTarget ? '，可交換' : ''}`
     return onSeatClick ? (
       <button
         type="button"

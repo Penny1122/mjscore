@@ -201,7 +201,11 @@ export function SeatAdjustDialog({
       >
         <MahjongTable
           label="調整位置"
-          seats={seats.map((name, i) => ({ name, selected: i === selected }))}
+          seats={seats.map((name, i) => ({
+            name,
+            selected: i === selected,
+            swapTarget: swapping && selected !== null && i !== selected,
+          }))}
           dealerSeat={dealer}
           onSeatClick={clickSeat}
         />

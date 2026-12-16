@@ -282,6 +282,12 @@ describe('逐把計台：每一把', () => {
     expect(rpc).toHaveBeenCalledWith('delete_hand', { p_password: 'pw', p_game_id: 'g1', p_hand_no: 2 })
   })
 
+  it('abandonLiveGame', async () => {
+    const { client, rpc } = fakeClient({})
+    await createApi(client).abandonLiveGame('pw', 'g1')
+    expect(rpc).toHaveBeenCalledWith('abandon_live_game', { p_password: 'pw', p_game_id: 'g1' })
+  })
+
   it('finishLiveGame 送出東錢與將數，回傳紀錄 id', async () => {
     const { client, rpc } = fakeClient({ rpc: { data: { ok: true, recordId: 'rec-7' }, error: null } })
     const id = await createApi(client).finishLiveGame('pw', 'g1', {
