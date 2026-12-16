@@ -1,12 +1,19 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import { FakeSupabase, TEST_PASSWORD } from './fakeSupabase'
+import { ADMIN, FakeSupabase, GROUP_ID, GROUP_NAME, MEMBER, NEWBIE, SHARE_TOKEN, VIEWER } from './fakeSupabase'
 
-const test = base.extend<{ fake: FakeSupabase }>({
-  fake: async ({ context }, provide) => {
-    const fake = new FakeSupabase()
-    await fake.attach(context)
-    await provide(fake)
-  },
+const test = base.extend<{ fake: FakeSupabase; signedInAs: string | null }>({
+  /** 一打開就是誰登入；null 是沒登入 */
+  signedInAs: [ADMIN, { option: true }],
+  // auto：沒用到 fake 的測試也要攔截請求、放好登入狀態
+  fake: [
+    async ({ context, signedInAs }, provide) => {
+      const fake = new FakeSupabase()
+      await fake.attach(context)
+      if (signedInAs) await fake.signIn(context, signedInAs)
+      await provide(fake)
+    },
+    { auto: true },
+  ],
 })
 
 type Row = { name: string; score: string; rounds: string }
@@ -18,10 +25,10 @@ async function fillRow(page: Page, index: number, row: Row) {
   await page.getByLabel(`第 ${n} 位玩家打幾將`).fill(row.rounds)
 }
 
-async function unlock(page: Page, password = TEST_PASSWORD) {
-  await page.getByRole('navigation').getByRole('button', { name: '解鎖' }).click()
-  await page.getByLabel('編輯密碼').fill(password)
-  await page.locator('main form').getByRole('button', { name: '解鎖' }).click()
+/** 已登入時從總覽進新增紀錄頁 */
+async function openNew(page: Page) {
+  await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
+  await page.getByRole('navigation').getByRole('button', { name: '新增紀錄' }).click()
 }
 
 const FIVE: Row[] = [
@@ -54,34 +61,207 @@ async function createAndOpen(page: Page) {
 
 const nav = (page: Page) => page.getByRole('navigation')
 
-test.describe('唯讀與解鎖', () => {
-  test.beforeEach(async ({ page, fake }) => {
-    void fake
+test.describe('登入與牌群', () => {
+  test('登入後打開首頁直接進牌群，網址是 /g/<id>', async ({ page }) => {
     await page.goto('/')
-  })
-
-  test('一進來是總覽，預設唯讀，看不到新增', async ({ page }) => {
     await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/g/${GROUP_ID}$`))
+    await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+    await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toBeVisible()
+    await expect(page.getByText('唯讀', { exact: true })).toHaveCount(0)
+    // 沒有密碼、解鎖
+    await expect(page.getByRole('button', { name: /解鎖/ })).toHaveCount(0)
+  })
+
+  test('帳號選單：顯示名字與牌群，可以登出', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: '帳號與牌群' }).click()
+    const menu = page.getByRole('dialog', { name: '帳號與牌群' })
+    await expect(menu.getByTestId('account-name')).toHaveText('管理員小明')
+    await expect(menu.getByRole('button', { name: new RegExp(GROUP_NAME) })).toHaveAttribute('aria-current', 'true')
+    await expect(menu.getByRole('button', { name: new RegExp(GROUP_NAME) })).toContainText('管理員')
+    await menu.getByRole('button', { name: '登出' }).click()
+    await expect(page.getByRole('button', { name: '用 Google 登入' })).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('button', { name: '用 Google 登入' })).toBeVisible()
+  })
+
+  test('建立第二個牌群並切換，資料各自分開', async ({ page }) => {
+    await page.goto('/')
+    await openNew(page)
+    await createAndOpen(page)
+
+    await page.getByRole('button', { name: '帳號與牌群' }).click()
+    await page.getByRole('button', { name: '＋ 建立牌群' }).click()
+    await page.getByLabel('牌群名稱').fill('週五牌咖')
+    await page.getByRole('button', { name: '建立' }).click()
+    await expect(page.getByTestId('group-name')).toHaveText('週五牌咖')
     await expect(page.getByText('還沒有任何紀錄')).toBeVisible()
-    await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
-    await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '唯讀' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '新增第一筆' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: '帳號與牌群' }).click()
+    await page.getByRole('button', { name: new RegExp(GROUP_NAME) }).click()
+    await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+    await expect(page.getByTestId('standing').first()).toContainText('阿明')
+
+    // 重新打開首頁：回到上次看的牌群
+    await page.goto('/')
+    await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
   })
 
-  test('密碼錯誤顯示錯誤，正確才解鎖', async ({ page }) => {
-    await unlock(page, 'wrong-password')
-    await expect(page.getByRole('alert')).toContainText('密碼錯誤')
-    await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toHaveCount(0)
-
-    await page.getByLabel('編輯密碼').fill(TEST_PASSWORD)
-    await page.locator('main form').getByRole('button', { name: '解鎖' }).click()
-    await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '已解鎖' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '唯讀' })).toHaveCount(0)
+  test('不是成員的牌群網址：說明並可回到自己的牌群', async ({ page }) => {
+    await page.goto('/g/someone-else')
+    await expect(page.getByText('你不是這個牌群的成員')).toBeVisible()
+    await page.getByRole('button', { name: '回到我的牌群' }).click()
+    await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
   })
 
-  test('底色：唯讀也能換，重新整理後記住，換回深色', async ({ page }) => {
+  test.describe('唯讀成員', () => {
+    test.use({ signedInAs: VIEWER })
+
+    test('看得到資料，沒有新增，也不能改名單', async ({ page, fake }) => {
+      fake.records.push(seedRecord('r1', '阿明'))
+      await page.goto('/')
+      await expect(page.getByTestId('standing').first()).toContainText('阿明')
+      await expect(page.getByText('唯讀', { exact: true })).toBeVisible()
+      await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toHaveCount(0)
+      await nav(page).getByRole('button', { name: '名單' }).click()
+      await expect(page.getByLabel('新增牌咖')).toHaveCount(0)
+    })
+  })
+
+  test.describe('一般成員', () => {
+    test.use({ signedInAs: MEMBER })
+
+    test('可以記帳，紀錄算自己記的', async ({ page, fake }) => {
+      await page.goto('/')
+      await openNew(page)
+      await createAndOpen(page)
+      expect(fake.records).toHaveLength(1)
+      expect(fake.records[0].created_by).toBe(MEMBER)
+      expect(fake.records[0].group_id).toBe(GROUP_ID)
+    })
+
+    test('別人記的紀錄不能刪（資料庫擋下並顯示原因）', async ({ page, fake }) => {
+      fake.records.push({ ...seedRecord('r1', '阿明'), created_by: ADMIN })
+      await page.goto('/')
+      await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
+      await page.getByTestId('record-card').click()
+      await page.getByRole('button', { name: '刪除' }).click()
+      await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click()
+      await expect(page.getByRole('alert')).toContainText('你沒有權限做這件事')
+      expect(fake.records[0].deleted_at).toBeNull()
+    })
+  })
+
+  test.describe('沒登入', () => {
+    test.use({ signedInAs: null })
+
+    test('首頁顯示登入，按 Google 登入後進到牌群', async ({ page, fake }) => {
+      fake.nextSignIn = ADMIN
+      await page.goto('/')
+      await expect(page.getByRole('heading', { name: '麻將記分' })).toBeVisible()
+      await page.getByRole('button', { name: '用 Google 登入' }).click()
+      await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+      await expect(page).toHaveURL(new RegExp(`/g/${GROUP_ID}$`))
+    })
+
+    test('牌群網址沒登入：請他登入，登入後回到同一個牌群', async ({ page, fake }) => {
+      fake.groups.push({ id: 'g2', name: '第二群', share_token: null })
+      fake.addMember(ADMIN, 'member', 'g2')
+      await page.goto('/g/g2')
+      await expect(page.getByText('登入後查看這個牌群')).toBeVisible()
+      await page.getByRole('button', { name: '用 Google 登入' }).click()
+      await expect(page.getByTestId('group-name')).toHaveText('第二群')
+    })
+
+    test('看板連結：不用登入就能看，唯讀', async ({ page, fake }) => {
+      fake.records.push(seedRecord('r1', '阿明'))
+      await page.goto(`/s/${SHARE_TOKEN}`)
+      await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+      await expect(page.getByTestId('standing').first()).toContainText('阿明')
+      await expect(page.getByText('唯讀', { exact: true })).toBeVisible()
+      await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '登入' })).toBeVisible()
+
+      await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
+      await page.getByTestId('record-card').click()
+      await expect(page.getByRole('button', { name: '編輯' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '刪除' })).toHaveCount(0)
+      await nav(page).getByRole('button', { name: '名單' }).click()
+      await expect(page.getByLabel('新增牌咖')).toHaveCount(0)
+    })
+
+    test('看板連結關閉或錯誤：顯示說明', async ({ page }) => {
+      await page.goto('/s/wrong-token')
+      await expect(page.getByRole('alert')).toContainText('看板連結無效或已關閉')
+    })
+
+    test('沒登入也讀不到牌群資料（只有看板連結可以）', async ({ page, fake }) => {
+      fake.records.push(seedRecord('r1', '阿明'))
+      await page.goto('/')
+      await expect(page.getByRole('button', { name: '用 Google 登入' })).toBeVisible()
+      const res = await page.evaluate(async (url) => {
+        const r = await fetch(`${url}/rest/v1/records?select=id`, { headers: { apikey: 'anon' } })
+        return r.json()
+      }, 'https://fake.supabase.test')
+      expect(res).toEqual([])
+    })
+
+    test('邀請連結：顯示牌群與角色，登入後加入成為一般成員', async ({ page, fake }) => {
+      const token = fake.addInvite('member')
+      fake.nextSignIn = NEWBIE
+      await page.goto(`/join/${token}`)
+      await expect(page.getByTestId('invite-group')).toHaveText(GROUP_NAME)
+      await expect(page.getByText('角色：一般成員')).toBeVisible()
+      await page.getByRole('button', { name: '用 Google 登入後加入' }).click()
+      // 登入回來還在邀請頁，按加入
+      await page.getByRole('button', { name: '加入' }).click()
+      await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+      await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toBeVisible()
+      expect(fake.members).toContainEqual(expect.objectContaining({ user_id: NEWBIE, role: 'member' }))
+    })
+
+    test('邀請連結過期：說明並可回首頁', async ({ page, fake }) => {
+      const token = fake.addInvite('member', GROUP_ID, { expired: true })
+      await page.goto(`/join/${token}`)
+      await expect(page.getByRole('alert')).toContainText('邀請連結無效或已過期')
+    })
+  })
+
+  test.describe('沒有牌群的新帳號', () => {
+    test.use({ signedInAs: NEWBIE })
+
+    test('先建立牌群，自己是管理員', async ({ page, fake }) => {
+      await page.goto('/')
+      await expect(page.getByText('你還沒有加入任何牌群')).toBeVisible()
+      await page.getByRole('button', { name: '建立' }).click()
+      await expect(page.getByRole('alert')).toContainText('1 到 30 個字')
+      await page.getByLabel('牌群名稱').fill('新朋友的牌局')
+      await page.getByRole('button', { name: '建立' }).click()
+      await expect(page.getByTestId('group-name')).toHaveText('新朋友的牌局')
+      await expect(page.getByText('還沒有任何紀錄')).toBeVisible()
+      await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toBeVisible()
+      const group = fake.groups.find((g) => g.name === '新朋友的牌局')!
+      expect(fake.members).toContainEqual(expect.objectContaining({ group_id: group.id, user_id: NEWBIE, role: 'admin' }))
+    })
+  })
+
+  test.describe('已經是成員時打開邀請', () => {
+    test.use({ signedInAs: VIEWER })
+
+    test('角色不變，直接進入牌群', async ({ page, fake }) => {
+      const token = fake.addInvite('admin')
+      await page.goto(`/join/${token}`)
+      await expect(page.getByRole('status')).toContainText('你已經是這個牌群的唯讀成員')
+      await page.getByRole('button', { name: '進入牌群' }).click()
+      await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+      expect(fake.members.find((m) => m.user_id === VIEWER)?.role).toBe('viewer')
+    })
+  })
+
+  test('底色：看板連結也能換，重新整理後記住，換回深色', async ({ page }) => {
+    await page.goto(`/s/${SHARE_TOKEN}`)
+    await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
     const html = page.locator('html')
     await expect(html).not.toHaveAttribute('data-theme')
 
@@ -104,76 +284,13 @@ test.describe('唯讀與解鎖', () => {
     await expect(html).not.toHaveAttribute('data-theme')
   })
 
-  test('解鎖後重新整理仍記住', async ({ page }) => {
-    await unlock(page)
-    await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
-    await page.reload()
-    await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
-    await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '唯讀' })).toHaveCount(0)
-  })
-
-  test('鎖定後恢復唯讀，明細與名單都不能改', async ({ page }) => {
-    await unlock(page)
-    await createAndOpen(page)
-    await page.getByRole('button', { name: '已解鎖' }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: '鎖定' }).click()
-
-    await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
-    await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
-    await page.getByTestId('record-card').click()
-    await expect(page.getByRole('heading', { name: '紀錄明細' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '編輯' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '刪除' })).toHaveCount(0)
-
-    await nav(page).getByRole('button', { name: '名單' }).click()
-    await expect(page.getByText('阿明')).toBeVisible()
-    await expect(page.getByLabel('新增牌咖')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /^刪除/ })).toHaveCount(0)
-
-    await page.reload()
-    await expect(page.getByRole('button', { name: '唯讀' })).toBeVisible()
-  })
-
-  test('密碼在別處被更改後，寫入失敗並回到唯讀', async ({ page, fake }) => {
-    await unlock(page)
-    await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
-    fake.password = 'changed-elsewhere'
-    await createFivePlayerRecord(page)
-    await expect(page.getByRole('heading', { name: '解鎖編輯' })).toBeVisible()
-    await expect(page.getByRole('status')).toContainText('密碼已變更')
-    expect(fake.records).toHaveLength(0)
-  })
-
-  test('記住的密碼失效時，啟動就回到唯讀', async ({ page, fake }) => {
-    await unlock(page)
-    await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
-    fake.password = 'changed-elsewhere'
-    await page.reload()
-    await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
-    await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toHaveCount(0)
-    // 總覽上方顯示提示，點了進解鎖頁
-    await page.getByRole('status').filter({ hasText: '密碼已變更' }).click()
-    await expect(page.getByRole('heading', { name: '解鎖編輯' })).toBeVisible()
-    await expect(page.getByRole('status')).toContainText('密碼已變更')
-  })
-
-  test('鎖定前要確認，取消就維持解鎖', async ({ page }) => {
-    await unlock(page)
-    await page.getByRole('button', { name: '已解鎖' }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
-    await expect(page.getByRole('button', { name: '已解鎖' })).toBeVisible()
-    await expect(nav(page).getByRole('button', { name: '新增紀錄' })).toBeVisible()
-    // 已經沒有設定分頁
-    await expect(nav(page).getByRole('button', { name: '設定' })).toHaveCount(0)
-  })
 })
 
 test.describe('紀錄', () => {
   test.beforeEach(async ({ page, fake }) => {
     void fake
     await page.goto('/')
-    await unlock(page)
+    await openNew(page)
     await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
   })
 
@@ -511,19 +628,19 @@ test.describe('紀錄', () => {
   })
 })
 
-test('其他裝置打開可以看到同一份紀錄（唯讀）', async ({ page, fake, browser }) => {
+test('其他裝置用看板連結可以看到同一份紀錄（唯讀）', async ({ page, fake, browser }) => {
   await page.goto('/')
-  await unlock(page)
+  await openNew(page)
   await createAndOpen(page)
 
   const other = await browser.newContext({ viewport: { width: 390, height: 844 } })
   await fake.attach(other)
   const viewer = await other.newPage()
-  await viewer.goto('/')
+  await viewer.goto(`/s/${SHARE_TOKEN}`)
   await expect(viewer.getByTestId('standing').first()).toContainText('阿明')
   await viewer.getByRole('navigation').getByRole('button', { name: '歷史紀錄' }).click()
   await expect(viewer.getByTestId('record-card')).toContainText('阿明')
-  await expect(viewer.getByRole('button', { name: '唯讀' })).toBeVisible()
+  await expect(viewer.getByText('唯讀', { exact: true })).toBeVisible()
   await other.close()
 })
 
@@ -539,7 +656,7 @@ test('載入失敗時可以重試', async ({ page, fake }) => {
 
 test('總覽：戰績排行與牌咖、場地標籤', async ({ page, fake }) => {
   await page.goto('/')
-  await unlock(page)
+  await openNew(page)
   await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
 
   const save = async (venue: string, rows: Row[]) => {
@@ -675,6 +792,27 @@ test('稱號超過 4 個時收成 +N，可以展開與收合', async ({ page, fa
   await top.getByRole('button', { name: '收合稱號' }).click()
   await expect(top.getByTestId('title')).toHaveCount(4)
 })
+
+/** 一筆四人紀錄，第一位是 winner */
+function seedRecord(id: string, winner: string) {
+  return {
+    id,
+    date: '2026-09-01',
+    venue: '樹窩',
+    house_fee: null,
+    house_fee_in_total: false,
+    created_at: '2026-09-01',
+    updated_at: '2026-09-01',
+    deleted_at: null,
+    record_players: [winner, '路人甲', '路人乙', '路人丙'].map((name, i) => ({
+      id: `${id}${i}`,
+      position: i + 1,
+      name,
+      score: i === 0 ? 300 : -100,
+      rounds: 1,
+    })),
+  }
+}
 
 /** 直接在假的資料庫放 7 筆紀錄：大樹幾乎都贏 */
 function seedSeason(fake: FakeSupabase) {

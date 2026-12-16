@@ -20,6 +20,8 @@ export type GameRecord = {
   houseFeeInTotal?: boolean
   createdAt: string
   updatedAt: string
+  /** 記錄者（帳號 id）；舊資料沒有 */
+  createdBy?: string | null
 }
 
 /** 新增或編輯時送出的內容 */
@@ -96,6 +98,8 @@ export type LiveGame = {
   hands: LiveHand[]
   createdAt: string
   updatedAt: string
+  /** 記錄者（帳號 id）；舊資料沒有 */
+  createdBy?: string | null
 }
 
 /** 開局時送出的內容 */

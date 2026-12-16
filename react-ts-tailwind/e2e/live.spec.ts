@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import { FakeSupabase, TEST_PASSWORD } from './fakeSupabase'
+import { ADMIN, FakeSupabase, SHARE_TOKEN } from './fakeSupabase'
 
 const test = base.extend<{ fake: FakeSupabase }>({
   // auto：沒用到 fake 的測試也要攔截請求，否則會連不到資料
@@ -10,6 +10,7 @@ const test = base.extend<{ fake: FakeSupabase }>({
       fake.players = ['阿明', '小美', '老王', '阿華'].map((name) => ({ name, last_used: at, created_at: at }))
       fake.venues = [{ name: '樹窩', last_used: at, created_at: at }]
       await fake.attach(context)
+      await fake.signIn(context, ADMIN)
       await provide(fake)
     },
     { auto: true },
@@ -18,11 +19,11 @@ const test = base.extend<{ fake: FakeSupabase }>({
 
 const nav = (page: Page) => page.getByRole('navigation')
 
-async function unlock(page: Page) {
+/** 管理員登入後進新增紀錄頁 */
+async function openNew(page: Page) {
   await page.goto('/')
-  await nav(page).getByRole('button', { name: '解鎖' }).click()
-  await page.getByLabel('編輯密碼').fill(TEST_PASSWORD)
-  await page.locator('main form').getByRole('button', { name: '解鎖' }).click()
+  await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
+  await nav(page).getByRole('button', { name: '新增紀錄' }).click()
   await expect(page.getByRole('heading', { name: '新增紀錄' })).toBeVisible()
 }
 
@@ -44,7 +45,7 @@ const openPlayingGame = (page: Page) =>
   page.getByRole('button', { name: /牌局進行中/ }).first().click()
 
 async function openLiveSetup(page: Page) {
-  await unlock(page)
+  await openNew(page)
   await startNewGame(page)
 }
 
@@ -201,7 +202,7 @@ function seedGame(fake: FakeSupabase, patch: Partial<FakeSupabase['liveGames'][n
 }
 
 async function openSeededGame(page: Page) {
-  await unlock(page)
+  await openNew(page)
   await nav(page).getByRole('button', { name: '總覽' }).click()
   await openPlayingGame(page)
   await expect(page.getByRole('heading', { name: '牌局進行中' })).toBeVisible()
@@ -691,7 +692,7 @@ test.describe('逐把計台：切換', () => {
   })
 
   test('新增紀錄頁預設只記結果（原本的表單）；切到逐把計台再切回來，已填的內容還在', async ({ page }) => {
-    await unlock(page)
+    await openNew(page)
     await expect(recordMode(page, '只記結果')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByLabel('第 1 位玩家名字')).toBeVisible()
     await expect(page.locator('#live-base')).toBeHidden()
@@ -710,7 +711,7 @@ test.describe('逐把計台：切換', () => {
 
   test('唯讀時總覽看得到進行中的牌局，但不能開新牌局或記一把', async ({ page, fake }) => {
     seedGame(fake)
-    await page.goto('/')
+    await page.goto(`/s/${SHARE_TOKEN}`)
     await expect(page.getByRole('button', { name: '＋ 逐把計台（開新牌局）' })).toHaveCount(0)
     await openPlayingGame(page)
     await expect(page.getByRole('heading', { name: '牌局進行中' })).toBeVisible()
@@ -755,7 +756,7 @@ test.describe('逐把計台：切換', () => {
       },
     )
 
-    await page.goto('/')
+    await page.goto(`/s/${SHARE_TOKEN}`)
     await nav(page).getByRole('button', { name: '歷史紀錄' }).click()
     await page.getByTestId('record-card').first().click()
     await expect(page.getByRole('heading', { name: '紀錄明細' })).toBeVisible()
@@ -773,7 +774,7 @@ test.describe('逐把計台：切換', () => {
   })
 
   test('唯讀又沒有進行中的牌局時，總覽和原本一樣', async ({ page }) => {
-    await page.goto('/')
+    await page.goto(`/s/${SHARE_TOKEN}`)
     await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible()
     await expect(page.getByLabel('逐把計台')).toHaveCount(0)
   })

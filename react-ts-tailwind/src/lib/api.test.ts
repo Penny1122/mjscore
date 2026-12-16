@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   ApiError,
   createApi,
-  isPasswordError,
+  isAuthError,
   toApiError,
   toGameRecord,
   toLiveGame,
@@ -35,6 +35,7 @@ const row = {
   venue: null,
   house_fee: null,
   house_fee_in_total: false,
+  created_by: 'u1',
   created_at: '2026-10-01T10:00:00Z',
   updated_at: '2026-10-01T10:00:00Z',
   record_players: [
@@ -51,6 +52,7 @@ describe('toGameRecord', () => {
     expect(r.venue).toBeUndefined()
     expect(r.houseFeeInTotal).toBe(false)
     expect(r.createdAt).toBe('2026-10-01T10:00:00Z')
+    expect(r.createdBy).toBe('u1')
   })
 
   it('東錢有值', () => {
@@ -74,14 +76,15 @@ describe('toApiError', () => {
 
 describe('createApi', () => {
   it('fetchRecords', async () => {
-    const { client } = fakeClient({ select: { data: [row], error: null } })
-    const records = await createApi(client).fetchRecords()
+    const { client, builder } = fakeClient({ select: { data: [row], error: null } })
+    const records = await createApi(client).fetchRecords('g1')
     expect(records[0].id).toBe('r1')
+    expect(builder.eq).toHaveBeenCalledWith('group_id', 'g1')
   })
 
   it('fetchRecords 錯誤轉成 ApiError', async () => {
     const { client } = fakeClient({ select: { data: null, error: { message: 'Failed to fetch' } } })
-    await expect(createApi(client).fetchRecords()).rejects.toMatchObject({ code: 'network' })
+    await expect(createApi(client).fetchRecords('g1')).rejects.toMatchObject({ code: 'network' })
   })
 
   it('fetchKnownPlayers：最近上桌的在前，沒上過桌的依新增時間排在後', async () => {
@@ -96,7 +99,7 @@ describe('createApi', () => {
         error: null,
       },
     })
-    const players = await createApi(client).fetchKnownPlayers()
+    const players = await createApi(client).fetchKnownPlayers('g1')
     expect(players.map((p) => p.name)).toEqual(['played-new', 'played-old', 'new-new', 'new-old'])
     expect(players[2].lastPlayedAt).toBeNull()
   })
@@ -105,12 +108,12 @@ describe('createApi', () => {
     const { client } = fakeClient({
       select: { data: [{ name: '阿明家', last_used_at: null, created_at: 't' }], error: null },
     })
-    expect(await createApi(client).fetchVenues()).toEqual([{ name: '阿明家', lastUsedAt: null }])
+    expect(await createApi(client).fetchVenues('g1')).toEqual([{ name: '阿明家', lastUsedAt: null }])
   })
 
   it('saveRecord 送出參數並回傳 id', async () => {
     const { client, rpc } = fakeClient({ rpc: { data: { ok: true, id: 'new-id' }, error: null } })
-    const id = await createApi(client).saveRecord('pw', null, {
+    const id = await createApi(client).saveRecord('g1', null, {
       date: '2026-10-01',
       venue: '阿明家',
       players: [{ id: 'x', name: 'A', score: 0, rounds: 1 }],
@@ -119,7 +122,7 @@ describe('createApi', () => {
     })
     expect(id).toBe('new-id')
     expect(rpc).toHaveBeenCalledWith('save_record', {
-      p_password: 'pw',
+      p_group_id: 'g1',
       p_record_id: null,
       p_date: '2026-10-01',
       p_venue: '阿明家',
@@ -129,24 +132,31 @@ describe('createApi', () => {
     })
   })
 
-  it('密碼錯誤', async () => {
-    const { client } = fakeClient({ rpc: { data: { error: 'invalid_password' }, error: null } })
-    const err = await createApi(client).verifyPassword('x').catch((e) => e)
+  it('沒有權限', async () => {
+    const { client } = fakeClient({ rpc: { data: { error: 'forbidden' }, error: null } })
+    const err = (await createApi(client).deleteRecord('r1').catch((e: unknown) => e)) as ApiError
     expect(err).toBeInstanceOf(ApiError)
-    expect(err.code).toBe('invalid_password')
-    expect(isPasswordError(err)).toBe(true)
+    expect(err.code).toBe('forbidden')
+    expect(err.message).toBe('你沒有權限做這件事')
+    expect(isAuthError(err)).toBe(true)
   })
 
-  it('錯誤次數太多不算密碼錯誤（不需要鎖定）', async () => {
-    const { client } = fakeClient({ rpc: { data: { error: 'too_many_attempts' }, error: null } })
-    const err = await createApi(client).deleteRecord('x', 'r1').catch((e) => e)
-    expect(err.code).toBe('too_many_attempts')
-    expect(isPasswordError(err)).toBe(false)
+  it('資料錯誤不算權限錯誤', async () => {
+    const { client } = fakeClient({ rpc: { data: { error: 'invalid_name' }, error: null } })
+    const err = (await createApi(client).addPlayer('g1', '').catch((e: unknown) => e)) as ApiError
+    expect(err.code).toBe('invalid_name')
+    expect(isAuthError(err)).toBe(false)
   })
 
   it('rpc 丟出例外', async () => {
     const { client } = fakeClient({ rpc: new TypeError('Failed to fetch') })
-    await expect(createApi(client).forgetPlayer('pw', 'A')).rejects.toMatchObject({ code: 'network' })
+    await expect(createApi(client).forgetPlayer('g1', 'A')).rejects.toMatchObject({ code: 'network' })
+  })
+
+  it('名單操作帶牌群 id', async () => {
+    const { client, rpc } = fakeClient({})
+    await createApi(client).renamePlayer('g1', 'A', 'B')
+    expect(rpc).toHaveBeenCalledWith('rename_player', { p_group_id: 'g1', p_old_name: 'A', p_new_name: 'B' })
   })
 })
 
@@ -194,8 +204,9 @@ describe('逐把計台', () => {
 
   it('fetchLiveGames 只抓進行中的牌局', async () => {
     const { client, builder } = fakeClient({ select: { data: [liveRow], error: null } })
-    const games = await createApi(client).fetchLiveGames()
+    const games = await createApi(client).fetchLiveGames('grp')
     expect(client.from).toHaveBeenCalledWith('live_games')
+    expect(builder.eq).toHaveBeenCalledWith('group_id', 'grp')
     expect(builder.eq).toHaveBeenCalledWith('status', 'playing')
     expect(games.map((g) => g.id)).toEqual(['g1'])
   })
@@ -210,7 +221,7 @@ describe('逐把計台', () => {
 
   it('startLiveGame 送出開局設定', async () => {
     const { client, rpc } = fakeClient({ rpc: { data: { ok: true, id: 'g9' }, error: null } })
-    const id = await createApi(client).startLiveGame('pw', {
+    const id = await createApi(client).startLiveGame('grp', {
       date: '2026-12-15',
       venue: '阿明家',
       seats: ['A', 'B', 'C', 'D'],
@@ -218,7 +229,7 @@ describe('逐把計台', () => {
     })
     expect(id).toBe('g9')
     expect(rpc).toHaveBeenCalledWith('start_live_game', {
-      p_password: 'pw',
+      p_group_id: 'grp',
       p_date: '2026-12-15',
       p_venue: '阿明家',
       p_base_amount: 50,
@@ -245,7 +256,7 @@ describe('逐把計台', () => {
 describe('逐把計台：每一把', () => {
   it('saveHand 送出座位、結果、胡牌者與台數、補東', async () => {
     const { client, rpc } = fakeClient({})
-    await createApi(client).saveHand('pw', 'g1', 3, {
+    await createApi(client).saveHand('g1', 3, {
       seats: ['A', 'B', 'C', 'D'],
       result: 'discard',
       wins: [{ seat: 0, tai: 3 }, { seat: 2, tai: 0 }],
@@ -253,7 +264,6 @@ describe('逐把計台：每一把', () => {
       topUp: [0, 0, 100, 0],
     })
     expect(rpc).toHaveBeenCalledWith('save_hand', {
-      p_password: 'pw',
       p_game_id: 'g1',
       p_hand_no: 3,
       p_seats: ['A', 'B', 'C', 'D'],
@@ -267,7 +277,7 @@ describe('逐把計台：每一把', () => {
 
   it('自摸、流局時放槍者送 null', async () => {
     const { client, rpc } = fakeClient({})
-    await createApi(client).saveHand('pw', 'g1', 1, {
+    await createApi(client).saveHand('g1', 1, {
       seats: ['A', 'B', 'C', 'D'],
       result: 'draw',
       wins: [],
@@ -278,28 +288,66 @@ describe('逐把計台：每一把', () => {
 
   it('deleteHand', async () => {
     const { client, rpc } = fakeClient({})
-    await createApi(client).deleteHand('pw', 'g1', 2)
-    expect(rpc).toHaveBeenCalledWith('delete_hand', { p_password: 'pw', p_game_id: 'g1', p_hand_no: 2 })
+    await createApi(client).deleteHand('g1', 2)
+    expect(rpc).toHaveBeenCalledWith('delete_hand', { p_game_id: 'g1', p_hand_no: 2 })
   })
 
   it('abandonLiveGame', async () => {
     const { client, rpc } = fakeClient({})
-    await createApi(client).abandonLiveGame('pw', 'g1')
-    expect(rpc).toHaveBeenCalledWith('abandon_live_game', { p_password: 'pw', p_game_id: 'g1' })
+    await createApi(client).abandonLiveGame('g1')
+    expect(rpc).toHaveBeenCalledWith('abandon_live_game', { p_game_id: 'g1' })
   })
 
   it('finishLiveGame 送出東錢與將數，回傳紀錄 id', async () => {
     const { client, rpc } = fakeClient({ rpc: { data: { ok: true, recordId: 'rec-7' }, error: null } })
-    const id = await createApi(client).finishLiveGame('pw', 'g1', {
+    const id = await createApi(client).finishLiveGame('g1', {
       houseFee: null,
       rounds: [{ name: 'A', rounds: 2 }],
     })
     expect(id).toBe('rec-7')
     expect(rpc).toHaveBeenCalledWith('finish_live_game', {
-      p_password: 'pw',
       p_game_id: 'g1',
       p_house_fee: null,
       p_rounds: [{ name: 'A', rounds: 2 }],
     })
+  })
+})
+
+describe('牌群', () => {
+  it('myGroups 回傳我加入的牌群', async () => {
+    const groups = [{ id: 'g1', name: '樹兔姆聯盟', role: 'admin' }]
+    const { client, rpc } = fakeClient({ rpc: { data: { ok: true, groups }, error: null } })
+    expect(await createApi(client).myGroups()).toEqual(groups)
+    expect(rpc).toHaveBeenCalledWith('my_groups', {})
+  })
+
+  it('沒登入', async () => {
+    const { client } = fakeClient({ rpc: { data: { error: 'not_signed_in' }, error: null } })
+    await expect(createApi(client).myGroups()).rejects.toMatchObject({ code: 'not_signed_in', message: '請先登入' })
+  })
+
+  it('createGroup 回傳牌群 id', async () => {
+    const { client, rpc } = fakeClient({ rpc: { data: { ok: true, id: 'g2' }, error: null } })
+    expect(await createApi(client).createGroup('新群')).toBe('g2')
+    expect(rpc).toHaveBeenCalledWith('create_group', { p_name: '新群' })
+  })
+
+  it('getSharedGroup、getInvite、acceptInvite', async () => {
+    const shared = fakeClient({ rpc: { data: { ok: true, group: { id: 'g1', name: '樹兔姆聯盟' } }, error: null } })
+    expect(await createApi(shared.client).getSharedGroup('tok')).toEqual({ id: 'g1', name: '樹兔姆聯盟' })
+    expect(shared.rpc).toHaveBeenCalledWith('get_shared_group', { p_token: 'tok' })
+
+    const info = { groupId: 'g1', groupName: '樹兔姆聯盟', role: 'member', expiresAt: 't', currentRole: null }
+    const invite = fakeClient({ rpc: { data: { ok: true, ...info }, error: null } })
+    expect(await createApi(invite.client).getInvite('inv')).toEqual(info)
+
+    const accept = fakeClient({ rpc: { data: { ok: true, groupId: 'g1', role: 'member', joined: true }, error: null } })
+    expect(await createApi(accept.client).acceptInvite('inv')).toEqual({ groupId: 'g1', role: 'member', joined: true })
+    expect(accept.rpc).toHaveBeenCalledWith('accept_invite', { p_token: 'inv' })
+  })
+
+  it('邀請無效', async () => {
+    const { client } = fakeClient({ rpc: { data: { error: 'invite_invalid' }, error: null } })
+    await expect(createApi(client).getInvite('x')).rejects.toMatchObject({ code: 'invite_invalid' })
   })
 })

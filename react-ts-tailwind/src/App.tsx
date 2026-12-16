@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { User } from '@supabase/supabase-js'
 import type { GameRecord, GameRecordInput, KnownPlayer, LiveGame, LiveGameInput, LiveHand, Venue } from './types'
-import { api, auth } from './lib/supabase'
+import { api, auth, createShareApi } from './lib/supabase'
 import { useAuth } from './lib/useAuth'
-import { GoogleLoginTest } from './components/GoogleLoginTest'
-import { isPasswordError, toApiError, type Api } from './lib/api'
-import { clearEditPassword, loadEditPassword, saveEditPassword } from './lib/editPassword'
+import { toApiError, type Api, type GroupRole, type MyGroup } from './lib/api'
+import { loadLastGroup, saveLastGroup, useRoute } from './lib/route'
+import { canWrite } from './lib/roles'
+import { AccountMenu, Avatar } from './components/AccountMenu'
+import { LoginPage } from './pages/LoginPage'
+import { JoinPage } from './pages/JoinPage'
+import { CreateGroupPage } from './pages/CreateGroupPage'
 import { RecordForm } from './components/RecordForm'
 import { HistoryPage } from './pages/HistoryPage'
 import { DetailPage } from './pages/DetailPage'
 import { RosterPage } from './pages/RosterPage'
 import { ThemePicker } from './components/ThemePicker'
-import { UnlockPage } from './pages/UnlockPage'
-import { ConfirmDialog } from './components/ConfirmDialog'
 import { OverviewPage } from './pages/OverviewPage'
 import { PlayerPage } from './pages/PlayerPage'
 import { LiveSetupForm } from './components/LiveSetupForm'
@@ -26,12 +29,11 @@ type View =
   | { name: 'live'; id: string }
   | { name: 'history' }
   | { name: 'roster' }
-  | { name: 'unlock' }
   | { name: 'detail'; id: string }
   | { name: 'edit'; id: string }
   | { name: 'player'; player: string }
 
-type Tab = 'overview' | 'new' | 'history' | 'roster' | 'unlock'
+type Tab = 'overview' | 'new' | 'history' | 'roster'
 
 /** 導覽列圖示（24×24 線條圖，跟著文字顏色） */
 const ICON_PATHS: Record<Tab, string> = {
@@ -40,7 +42,6 @@ const ICON_PATHS: Record<Tab, string> = {
   history: 'M4 6h16M4 12h16M4 18h10',
   roster:
     'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M22 19v-1a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.74',
-  unlock: 'M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z',
 }
 
 const EDIT_TABS: { tab: Tab; label: string }[] = [
@@ -54,7 +55,6 @@ const READ_ONLY_TABS: { tab: Tab; label: string }[] = [
   { tab: 'overview', label: '總覽' },
   { tab: 'history', label: '歷史紀錄' },
   { tab: 'roster', label: '名單' },
-  { tab: 'unlock', label: '解鎖' },
 ]
 
 const TITLES: Record<View['name'], string> = {
@@ -63,13 +63,12 @@ const TITLES: Record<View['name'], string> = {
   live: '牌局進行中',
   history: '歷史紀錄',
   roster: '牌咖與場地',
-  unlock: '解鎖編輯',
   detail: '紀錄明細',
   edit: '編輯紀錄',
   player: '牌咖',
 }
 
-/** 需要解鎖才能進入的頁面 */
+/** 一般成員以上才能進入的頁面 */
 const EDIT_ONLY = new Set<View['name']>(['new', 'edit'])
 
 /** 底部導覽亮哪一個：看這一串頁面是從哪個分頁開始的 */
@@ -91,6 +90,34 @@ function fallbackBack(view: View): View | undefined {
 
 function Centered({ children }: { children: ReactNode }) {
   return <div className="py-20 text-center text-slate-400">{children}</div>
+}
+
+/** 唯讀時進到要記帳的頁面：沒登入請他登入，唯讀成員說明沒有權限 */
+function NoPermission({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {
+  return (
+    <div className="space-y-4 py-16 text-center">
+      <p className="text-4xl">🔒</p>
+      {signedIn ? (
+        <p className="text-slate-300">你在這個牌群是唯讀成員，不能新增或修改紀錄。</p>
+      ) : (
+        <>
+          <p className="text-slate-300">登入並加入牌群後才能記帳。</p>
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="h-12 rounded-xl bg-cyan-400 px-6 font-semibold text-slate-950 active:bg-cyan-300"
+          >
+            用 Google 登入
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** 不在牌群畫面裡的整頁訊息（載入中、找不到牌群） */
+function FullPage({ children }: { children: ReactNode }) {
+  return <div className="min-h-dvh bg-slate-950 px-4 text-slate-100">{children}</div>
 }
 
 /** 進行中的逐把牌局卡片：總覽（大家都看得到）與新增紀錄頁上方 */
@@ -163,12 +190,238 @@ export default function App() {
       </div>
     )
   }
-  return <ConnectedApp api={api} />
+  return <Root api={api} />
 }
 
-function ConnectedApp({ api }: { api: Api }) {
+/** 帳號相關的動作，牌群畫面的頁首用 */
+type Account = {
+  user: User | null
+  groups: MyGroup[]
+  onSwitch: (groupId: string) => void
+  onCreate: () => void
+  onSignIn: () => Promise<string | null>
+  onSignOut: () => void
+}
+
+/** 依網址決定畫面：登入、加入牌群、看板連結、牌群 */
+function Root({ api }: { api: Api }) {
   const authState = useAuth(auth)
-  const [password, setPassword] = useState<string | null>(loadEditPassword)
+  const { route, goTo } = useRoute()
+  const user = authState.user
+  const [groups, setGroups] = useState<{ userId: string; list: MyGroup[] } | null>(null)
+  const [groupsError, setGroupsError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+
+  const loadGroups = useCallback(
+    async (userId: string) => {
+      setGroupsError(null)
+      try {
+        const list = await api.myGroups()
+        setGroups({ userId, list })
+        return list
+      } catch (e) {
+        setGroupsError(toApiError(e).message)
+        return null
+      }
+    },
+    [api],
+  )
+
+  const userId = user?.id ?? null
+  useEffect(() => {
+    // loadGroups 的 setState 都在 await 之後
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (userId) void loadGroups(userId)
+  }, [userId, loadGroups])
+
+  const myGroups = user && groups?.userId === user.id ? groups.list : null
+
+  // 首頁：登入後直接進上次看的牌群（沒有就第一個）
+  useEffect(() => {
+    if (route.name !== 'home' || !myGroups || myGroups.length === 0 || creating) return
+    const last = loadLastGroup()
+    const target = myGroups.find((g) => g.id === last) ?? myGroups[0]
+    goTo({ name: 'group', id: target.id }, { replace: true })
+  }, [route.name, myGroups, creating, goTo])
+
+  const signOut = async () => {
+    await authState.signOut()
+    setGroups(null)
+    goTo({ name: 'home' })
+  }
+
+  const account: Account = {
+    user,
+    groups: myGroups ?? [],
+    onSwitch: (id) => goTo({ name: 'group', id }),
+    onCreate: () => setCreating(true),
+    onSignIn: authState.signInWithGoogle,
+    onSignOut: () => void signOut(),
+  }
+
+  if (authState.loading) return <FullPage><Centered>載入中…</Centered></FullPage>
+
+  if (creating && user) {
+    return (
+      <FullPage>
+        <CreateGroupPage
+          onCancel={myGroups && myGroups.length > 0 ? () => setCreating(false) : undefined}
+          onCreate={async (name) => {
+            try {
+              const id = await api.createGroup(name)
+              await loadGroups(user.id)
+              setCreating(false)
+              goTo({ name: 'group', id })
+              return null
+            } catch (e) {
+              return toApiError(e).message
+            }
+          }}
+        />
+      </FullPage>
+    )
+  }
+
+  switch (route.name) {
+    case 'join':
+      return (
+        <FullPage>
+          <JoinPage
+            api={api}
+            token={route.token}
+            userId={userId}
+            onSignIn={authState.signInWithGoogle}
+            onHome={() => goTo({ name: 'home' })}
+            onEnter={(id) => {
+              const enter = () => goTo({ name: 'group', id }, { replace: true })
+              if (userId) void loadGroups(userId).then(enter)
+              else enter()
+            }}
+          />
+        </FullPage>
+      )
+    case 'share':
+      return <ShareRoot key={route.token} token={route.token} account={account} />
+    case 'group':
+    case 'home': {
+      if (!user) {
+        return (
+          <FullPage>
+            <LoginPage
+              notice={route.name === 'group' ? '登入後查看這個牌群。' : undefined}
+              onSignIn={authState.signInWithGoogle}
+            />
+          </FullPage>
+        )
+      }
+      if (!myGroups) {
+        return (
+          <FullPage>
+            <Centered>
+              {groupsError ? (
+                <>
+                  <p>{groupsError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadGroups(user.id)}
+                    className="mt-4 h-12 rounded-xl border border-slate-700 px-6 text-slate-200 active:bg-slate-800"
+                  >
+                    重試
+                  </button>
+                </>
+              ) : (
+                '載入中…'
+              )}
+            </Centered>
+          </FullPage>
+        )
+      }
+      if (myGroups.length === 0) {
+        return (
+          <FullPage>
+            <CreateGroupPage
+              intro="你還沒有加入任何牌群。建立一個，或請朋友傳邀請連結給你。"
+              onCreate={async (name) => {
+                try {
+                  const id = await api.createGroup(name)
+                  await loadGroups(user.id)
+                  goTo({ name: 'group', id })
+                  return null
+                } catch (e) {
+                  return toApiError(e).message
+                }
+              }}
+            />
+          </FullPage>
+        )
+      }
+      if (route.name === 'home') return <FullPage><Centered>載入中…</Centered></FullPage>
+      const group = myGroups.find((g) => g.id === route.id)
+      if (!group) {
+        return (
+          <FullPage>
+            <Centered>
+              <p>你不是這個牌群的成員，或牌群不存在。</p>
+              <button
+                type="button"
+                onClick={() => goTo({ name: 'group', id: myGroups[0].id })}
+                className="mt-4 h-12 rounded-xl border border-slate-700 px-6 text-slate-200 active:bg-slate-800"
+              >
+                回到我的牌群
+              </button>
+            </Centered>
+          </FullPage>
+        )
+      }
+      saveLastGroup(group.id)
+      return <GroupApp key={group.id} api={api} group={group} role={group.role} account={account} />
+    }
+  }
+}
+
+/** 看板連結：不用登入、唯讀 */
+function ShareRoot({ token, account }: { token: string; account: Account }) {
+  const shareApi = useMemo(() => createShareApi(token), [token])
+  const [shared, setShared] = useState<{ id: string; name: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!shareApi) return
+    let active = true
+    shareApi.getSharedGroup(token).then(
+      (g) => active && setShared(g),
+      (e) => active && setError(toApiError(e).message),
+    )
+    return () => {
+      active = false
+    }
+  }, [shareApi, token])
+
+  if (!shareApi) return null
+  if (error) {
+    return (
+      <FullPage>
+        <Centered>
+          <p role="alert">{error}</p>
+          <p className="mt-2 text-sm text-slate-500">請向牌群的人要新的看板連結。</p>
+        </Centered>
+      </FullPage>
+    )
+  }
+  if (!shared) return <FullPage><Centered>載入中…</Centered></FullPage>
+  return <GroupApp api={shareApi} group={shared} role={null} account={account} />
+}
+
+type GroupAppProps = {
+  api: Api
+  group: { id: string; name: string }
+  /** 自己在這一群的角色；看板連結為 null */
+  role: GroupRole | null
+  account: Account
+}
+
+function GroupApp({ api, group, role, account }: GroupAppProps) {
+  const groupId = group.id
   // 一進來先看總覽
   // 頁面堆疊：最後一個是目前頁面；點進去用 push，返回用 pop，切換分頁就重設
   const [stack, setStack] = useState<View[]>([{ name: 'overview' }])
@@ -180,11 +433,10 @@ function ConnectedApp({ api }: { api: Api }) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [unlockNotice, setUnlockNotice] = useState<string | null>(null)
-  const [confirmingLock, setConfirmingLock] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const loadedOnce = useRef(false)
 
-  const canEdit = password !== null
+  const canEdit = canWrite(role)
 
   /** 紀錄明細的逐把明細：讀產生這筆紀錄的牌局 */
   const loadLiveGame = useCallback((recordId: string) => api.fetchLiveGameByRecord(recordId), [api])
@@ -195,16 +447,16 @@ function ConnectedApp({ api }: { api: Api }) {
     try {
       // 逐把牌局另外抓：讀不到也不影響原本的紀錄功能
       const seq = ++liveFetchSeq.current
-      const live = api.fetchLiveGames().then(
+      const live = api.fetchLiveGames(groupId).then(
         (games) => {
           if (seq === liveFetchSeq.current) setLiveGames(games)
         },
         () => undefined,
       )
       const [r, k, v] = await Promise.all([
-        api.fetchRecords(),
-        api.fetchKnownPlayers(),
-        api.fetchVenues(),
+        api.fetchRecords(groupId),
+        api.fetchKnownPlayers(groupId),
+        api.fetchVenues(groupId),
       ])
       setRecords(r)
       setKnownPlayers(k)
@@ -217,7 +469,7 @@ function ConnectedApp({ api }: { api: Api }) {
       if (loadedOnce.current) setError(toApiError(e).message)
       else setStatus('error')
     }
-  }, [api])
+  }, [api, groupId])
 
   // 啟動時載入；切回這個分頁時重新載入，才看得到別人剛存的紀錄
   useEffect(() => {
@@ -230,21 +482,6 @@ function ConnectedApp({ api }: { api: Api }) {
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [refresh])
-
-  const lock = useCallback((notice: string | null = null) => {
-    clearEditPassword()
-    setPassword(null)
-    setUnlockNotice(notice)
-  }, [])
-
-  // 記住的密碼可能已在別的裝置被更改，啟動時確認一次（網路錯誤時先保留）
-  useEffect(() => {
-    const stored = loadEditPassword()
-    if (!stored) return
-    api.verifyPassword(stored).catch((e) => {
-      if (isPasswordError(e)) lock('編輯密碼已變更，請重新解鎖。')
-    })
-  }, [api, lock])
 
   const navigate = (next: View[]) => {
     setError(null)
@@ -264,41 +501,35 @@ function ConnectedApp({ api }: { api: Api }) {
     }
   }
 
-  /** 執行寫入，完成後重新載入。密碼失效時回到唯讀 */
   /** 逐把牌局另外重新抓（不等，畫面先用本機算好的結果） */
   const refreshLive = useCallback(() => {
     // 連續記好幾把時，只採用最後一次的結果，舊的回應晚到不會蓋掉剛記的一把
     const seq = ++liveFetchSeq.current
-    api.fetchLiveGames().then(
+    api.fetchLiveGames(groupId).then(
       (games) => {
         if (seq === liveFetchSeq.current) setLiveGames(games)
       },
       () => undefined,
     )
-  }, [api])
+  }, [api, groupId])
 
   /**
    * 寫入。預設寫完等全部資料重新載入；記一把／刪一把只動到逐把牌局，
    * 傳 onlyLive：寫完就結束，牌局在背景重新抓，不用等紀錄、名單那些
    */
   const runWrite = async (
-    action: (password: string) => Promise<void>,
+    action: () => Promise<void>,
     { onlyLive = false }: { onlyLive?: boolean } = {},
   ): Promise<boolean> => {
-    if (!password || busy) return false
+    if (!canEdit || busy) return false
     setBusy(true)
     setError(null)
     try {
-      await action(password)
+      await action()
       return true
     } catch (e) {
-      if (isPasswordError(e)) {
-        lock('編輯密碼已變更，請重新解鎖。')
-        go({ name: 'unlock' })
-      } else {
-        setError(toApiError(e).message)
-        window.scrollTo({ top: 0 })
-      }
+      setError(toApiError(e).message)
+      window.scrollTo({ top: 0 })
       return false
     } finally {
       if (onlyLive) refreshLive()
@@ -311,22 +542,9 @@ function ConnectedApp({ api }: { api: Api }) {
   const updateLiveHands = (gameId: string, change: (hands: LiveHand[]) => LiveHand[]) =>
     setLiveGames((games) => games.map((g) => (g.id === gameId ? { ...g, hands: change(g.hands) } : g)))
 
-  const handleUnlock = async (input: string): Promise<string | null> => {
-    try {
-      await api.verifyPassword(input)
-    } catch (e) {
-      return toApiError(e).message
-    }
-    saveEditPassword(input)
-    setPassword(input)
-    setUnlockNotice(null)
-    go({ name: 'new' })
-    return null
-  }
-
   const handleCreate = async (input: GameRecordInput) => {
     let id = ''
-    if (await runWrite(async (pw) => void (id = await api.saveRecord(pw, null, input)))) {
+    if (await runWrite(async () => void (id = await api.saveRecord(groupId, null, input)))) {
       // 存檔後看明細，返回到歷史紀錄
       navigate([{ name: 'history' }, { name: 'detail', id }])
     }
@@ -334,7 +552,7 @@ function ConnectedApp({ api }: { api: Api }) {
 
   const handleStartLive = async (input: LiveGameInput) => {
     let id = ''
-    if (await runWrite(async (pw) => void (id = await api.startLiveGame(pw, input)))) {
+    if (await runWrite(async () => void (id = await api.startLiveGame(groupId, input)))) {
       // 返回時回新增紀錄（上方有進行中卡片），開局表單重新開始
       navigate([{ name: 'new' }, { name: 'live', id }])
     }
@@ -342,7 +560,7 @@ function ConnectedApp({ api }: { api: Api }) {
 
   const handleFinishLive = async (gameId: string, input: FinishInput) => {
     let id = ''
-    if (await runWrite(async (pw) => void (id = await api.finishLiveGame(pw, gameId, input)))) {
+    if (await runWrite(async () => void (id = await api.finishLiveGame(gameId, input)))) {
       savePendingSeats(gameId, null)
       // 結束後看產生的紀錄，返回到歷史紀錄
       navigate([{ name: 'history' }, { name: 'detail', id }])
@@ -350,32 +568,32 @@ function ConnectedApp({ api }: { api: Api }) {
   }
 
   const handleAbandonLive = async (gameId: string) => {
-    if (await runWrite((pw) => api.abandonLiveGame(pw, gameId))) {
+    if (await runWrite(() => api.abandonLiveGame(gameId))) {
       savePendingSeats(gameId, null)
       navigate([{ name: 'overview' }])
     }
   }
 
   const handleUpdate = async (id: string, input: GameRecordInput) => {
-    if (await runWrite((pw) => api.saveRecord(pw, id, input).then(() => undefined))) pop()
+    if (await runWrite(() => api.saveRecord(groupId, id, input).then(() => undefined))) pop()
   }
 
   const handleDelete = async (id: string) => {
     // 刪除後回到上一頁（歷史紀錄或牌咖頁）；直接打開明細時回歷史紀錄
-    if (await runWrite((pw) => api.deleteRecord(pw, id))) {
+    if (await runWrite(() => api.deleteRecord(id))) {
       if (stack.length > 1) pop()
       else go({ name: 'history' })
     }
   }
 
-  // 唯讀時進到需要解鎖的頁面，改顯示解鎖畫面
-  const shown: View = !canEdit && EDIT_ONLY.has(view.name) ? { name: 'unlock' } : view
+  const shown: View = view
+  const blocked = !canEdit && EDIT_ONLY.has(view.name)
   const current =
     shown.name === 'detail' || shown.name === 'edit'
       ? records.find((r) => r.id === shown.id)
       : undefined
 
-  const back = shown === view && (stack.length > 1 || fallbackBack(view)) ? pop : undefined
+  const back = stack.length > 1 || fallbackBack(view) ? pop : undefined
 
   let content
   if (status === 'loading') {
@@ -396,11 +614,10 @@ function ConnectedApp({ api }: { api: Api }) {
         </button>
       </Centered>
     )
+  } else if (blocked) {
+    content = <NoPermission signedIn={account.user !== null} onSignIn={() => void account.onSignIn()} />
   } else {
     switch (shown.name) {
-      case 'unlock':
-        content = <UnlockPage notice={unlockNotice} onUnlock={handleUnlock} />
-        break
       case 'new':
         content = (
           <>
@@ -438,8 +655,8 @@ function ConnectedApp({ api }: { api: Api }) {
             knownPlayers={knownPlayers}
             onSaveHand={(handNo, hand) =>
               runWrite(
-                async (pw) => {
-                  await api.saveHand(pw, game.id, handNo, hand)
+                async () => {
+                  await api.saveHand(game.id, handNo, hand)
                   updateLiveHands(game.id, (hs) => [...hs.slice(0, handNo - 1), hand, ...hs.slice(handNo)])
                 },
                 { onlyLive: true },
@@ -447,8 +664,8 @@ function ConnectedApp({ api }: { api: Api }) {
             }
             onDeleteHand={(handNo) =>
               runWrite(
-                async (pw) => {
-                  await api.deleteHand(pw, game.id, handNo)
+                async () => {
+                  await api.deleteHand(game.id, handNo)
                   updateLiveHands(game.id, (hs) => hs.filter((_, i) => i !== handNo - 1))
                 },
                 { onlyLive: true },
@@ -464,6 +681,9 @@ function ConnectedApp({ api }: { api: Api }) {
       case 'overview':
         content = (
           <>
+            <p className="mb-3 text-sm text-slate-400" data-testid="group-name">
+              {group.name}
+            </p>
             <LiveGameCards games={liveGames} onOpen={(id) => push({ name: 'live', id })} />
             <OverviewPage
               records={records}
@@ -504,19 +724,18 @@ function ConnectedApp({ api }: { api: Api }) {
             canEdit={canEdit}
             busy={busy}
             onAdd={(kind, name) =>
-              runWrite((pw) =>
-                kind === 'players' ? api.addPlayer(pw, name) : api.addVenue(pw, name),
+              runWrite(() =>
+                kind === 'players' ? api.addPlayer(groupId, name) : api.addVenue(groupId, name),
               )
             }
             onForget={(kind, name) =>
-              void runWrite((pw) =>
-                kind === 'players' ? api.forgetPlayer(pw, name) : api.forgetVenue(pw, name),
+              void runWrite(() =>
+                kind === 'players' ? api.forgetPlayer(groupId, name) : api.forgetVenue(groupId, name),
               )
             }
             onRenamePlayer={(oldName, newName) =>
-              runWrite((pw) => api.renamePlayer(pw, oldName, newName))
+              runWrite(() => api.renamePlayer(groupId, oldName, newName))
             }
-            footer={import.meta.env.DEV ? <GoogleLoginTest state={authState} /> : undefined}
           />
         )
         break
@@ -553,7 +772,7 @@ function ConnectedApp({ api }: { api: Api }) {
     }
   }
 
-  const tab = shown.name === 'unlock' ? 'unlock' : activeTab(stack[0])
+  const tab = activeTab(stack[0])
   const tabs = canEdit ? EDIT_TABS : READ_ONLY_TABS
 
   return (
@@ -581,22 +800,25 @@ function ConnectedApp({ api }: { api: Api }) {
               <span className="text-sm text-slate-500">{records.length} 筆</span>
             )}
             <ThemePicker />
-            {!canEdit && shown.name !== 'unlock' && (
-              <button
-                type="button"
-                onClick={() => go({ name: 'unlock' })}
-                className="rounded-full border border-slate-700 px-2.5 py-1 text-xs text-slate-400 active:bg-slate-800"
-              >
-                唯讀
-              </button>
+            {!canEdit && (
+              <span className="rounded-full border border-slate-700 px-2.5 py-1 text-xs text-slate-400">唯讀</span>
             )}
-            {canEdit && (
+            {account.user ? (
               <button
                 type="button"
-                onClick={() => setConfirmingLock(true)}
+                aria-label="帳號與牌群"
+                onClick={() => setMenuOpen(true)}
+                className="rounded-full active:opacity-70"
+              >
+                <Avatar user={account.user} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void account.onSignIn()}
                 className="rounded-full border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-xs text-cyan-200 active:bg-cyan-400/20"
               >
-                已解鎖
+                登入
               </button>
             )}
           </div>
@@ -604,16 +826,6 @@ function ConnectedApp({ api }: { api: Api }) {
       </header>
 
       <main className="mx-auto max-w-xl px-4 pt-4 pb-[calc(var(--nav-h)+env(safe-area-inset-bottom,0px)+1.5rem)]">
-        {unlockNotice && !canEdit && shown.name !== 'unlock' && (
-          <button
-            type="button"
-            role="status"
-            onClick={() => go({ name: 'unlock' })}
-            className="mb-4 block w-full rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-left text-sm text-amber-200"
-          >
-            {unlockNotice}（點這裡解鎖）
-          </button>
-        )}
         {error && (
           <p
             role="alert"
@@ -654,18 +866,26 @@ function ConnectedApp({ api }: { api: Api }) {
         </div>
       </nav>
       )}
-      <ConfirmDialog
-        open={confirmingLock}
-        title="鎖定這台裝置？"
-        message="鎖定後回到唯讀，要再編輯需重新輸入密碼。"
-        confirmLabel="鎖定"
-        onCancel={() => setConfirmingLock(false)}
-        onConfirm={() => {
-          setConfirmingLock(false)
-          lock()
-          go({ name: 'overview' })
-        }}
-      />
+      {menuOpen && account.user && (
+        <AccountMenu
+          user={account.user}
+          groups={account.groups}
+          currentGroupId={role ? groupId : null}
+          onSwitch={(id) => {
+            setMenuOpen(false)
+            account.onSwitch(id)
+          }}
+          onCreate={() => {
+            setMenuOpen(false)
+            account.onCreate()
+          }}
+          onSignOut={() => {
+            setMenuOpen(false)
+            account.onSignOut()
+          }}
+          onClose={() => setMenuOpen(false)}
+        />
+      )}
     </div>
   )
 }

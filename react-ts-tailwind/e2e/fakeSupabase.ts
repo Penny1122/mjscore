@@ -4,12 +4,35 @@ import { replayHands } from '../src/lib/handReplay'
 
 /** playwright.config.ts 讓 dev server 連到這個網址，所有請求都被這裡攔截，不會碰到真的資料庫 */
 export const FAKE_URL = 'https://fake.supabase.test'
-export const TEST_PASSWORD = 'correct-horse-battery'
+/** supabase-js 存登入狀態的 localStorage key：sb-<網址第一段>-auth-token */
+export const AUTH_STORAGE_KEY = 'sb-fake-auth-token'
+
+/** 預設的牌群與帳號 */
+export const GROUP_ID = 'g1'
+export const GROUP_NAME = '樹兔姆聯盟'
+export const SHARE_TOKEN = 'share-g1'
+export const ADMIN = 'u-admin'
+export const MEMBER = 'u-member'
+export const VIEWER = 'u-viewer'
+/** 沒有加入任何牌群的帳號 */
+export const NEWBIE = 'u-new'
+
+export type Role = 'admin' | 'member' | 'viewer'
+
+const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+
+/** 假的 access token：格式像 JWT，payload 的 sub 是帳號 id（假後端靠它認人） */
+export function fakeAccessToken(userId: string) {
+  return `${b64url({ alg: 'none', typ: 'JWT' })}.${b64url({ sub: userId, role: 'authenticated', exp: 4102444800 })}.sig`
+}
 
 type PlayerRow = { id: string; position: number; name: string; score: number; rounds: number }
 
 export type RecordRow = {
   id: string
+  /** 沒填時是預設牌群 */
+  group_id?: string
+  created_by?: string | null
   date: string
   venue: string | null
   house_fee: number | null
@@ -26,13 +49,15 @@ const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-allow-headers':
-    'authorization, apikey, content-type, x-client-info, prefer, accept-profile, content-profile, x-supabase-api-version',
+    'authorization, apikey, content-type, x-client-info, prefer, accept-profile, content-profile, x-supabase-api-version, x-share-token',
 }
 
-type NameRow = { name: string; last_used: string | null; created_at: string }
+type NameRow = { name: string; last_used: string | null; created_at: string; group_id?: string }
 
 export type LiveGameRow = {
   id: string
+  group_id?: string
+  created_by?: string | null
   date: string
   venue: string
   base_amount: number
@@ -59,7 +84,17 @@ export type LiveGameRow = {
   }[]
 }
 
-/** 模擬 supabase/migrations 的資料表與函式行為 */
+type FakeUser = { id: string; email: string; name: string }
+type Member = { group_id: string; user_id: string; role: Role; joined_at: string }
+type Invite = { id: string; group_id: string; token: string; role: Role; expires_at: string; revoked: boolean }
+type GroupRow = { id: string; name: string; share_token: string | null }
+
+/** 誰在送請求：登入的帳號（Authorization 的假 JWT）與看板連結（x-share-token） */
+type Caller = { userId: string | null; shareToken: string | null }
+
+const FAR_FUTURE = '2099-01-01T00:00:00Z'
+
+/** 模擬 supabase/migrations（到 0008）的資料表、權限與函式行為 */
 export class FakeSupabase {
   records: RecordRow[] = []
   /** 牌咖名單；last_used 對應資料庫的 last_played_at */
@@ -68,7 +103,21 @@ export class FakeSupabase {
   venues: NameRow[] = []
   /** 逐把計台的牌局（含每一把） */
   liveGames: LiveGameRow[] = []
-  password = TEST_PASSWORD
+  users: FakeUser[] = [
+    { id: ADMIN, email: 'admin@example.com', name: '管理員小明' },
+    { id: MEMBER, email: 'member@example.com', name: '成員小美' },
+    { id: VIEWER, email: 'viewer@example.com', name: '唯讀老王' },
+    { id: NEWBIE, email: 'new@example.com', name: '新朋友' },
+  ]
+  groups: GroupRow[] = [{ id: GROUP_ID, name: GROUP_NAME, share_token: SHARE_TOKEN }]
+  members: Member[] = [
+    { group_id: GROUP_ID, user_id: ADMIN, role: 'admin', joined_at: '2026-01-01T00:00:00Z' },
+    { group_id: GROUP_ID, user_id: MEMBER, role: 'member', joined_at: '2026-01-02T00:00:00Z' },
+    { group_id: GROUP_ID, user_id: VIEWER, role: 'viewer', joined_at: '2026-01-03T00:00:00Z' },
+  ]
+  invites: Invite[] = []
+  /** 按「用 Google 登入」後，假的 Google 讓誰登入 */
+  nextSignIn = ADMIN
   /** 讓讀取失敗，模擬斷線 */
   failReads = false
   rpcCalls: string[] = []
@@ -78,9 +127,107 @@ export class FakeSupabase {
     await context.route(`${FAKE_URL}/**`, (route) => this.handle(route))
   }
 
+  /** 讓瀏覽器一打開就是這個帳號登入的狀態（supabase-js 從 localStorage 讀 session） */
+  async signIn(context: BrowserContext, userId: string) {
+    const session = this.session(userId)
+    await context.addInitScript(
+      ([key, value]) => {
+        // 只在第一次載入時放：之後登出、換帳號要保留
+        if (!sessionStorage.getItem('fake-auth-seeded')) {
+          sessionStorage.setItem('fake-auth-seeded', '1')
+          localStorage.setItem(key, value)
+        }
+      },
+      [AUTH_STORAGE_KEY, JSON.stringify(session)] as const,
+    )
+  }
+
+  /** 新增一個帳號並加進牌群 */
+  addMember(userId: string, role: Role, groupId = GROUP_ID) {
+    if (!this.users.some((u) => u.id === userId))
+      this.users.push({ id: userId, email: `${userId}@example.com`, name: userId })
+    this.members = this.members.filter((m) => !(m.group_id === groupId && m.user_id === userId))
+    this.members.push({ group_id: groupId, user_id: userId, role, joined_at: this.now() })
+  }
+
+  /** 建立一個邀請連結，回傳 token */
+  addInvite(role: Role, groupId = GROUP_ID, { expired = false } = {}) {
+    const token = `inv-${role}-${this.seq++}`
+    this.invites.push({
+      id: `invite-${this.seq}`,
+      group_id: groupId,
+      token,
+      role,
+      expires_at: expired ? '2020-01-01T00:00:00Z' : FAR_FUTURE,
+      revoked: false,
+    })
+    return token
+  }
+
+  private user(id: string) {
+    const u = this.users.find((x) => x.id === id)
+    if (!u) throw new Error(`fake: unknown user ${id}`)
+    return {
+      id: u.id,
+      aud: 'authenticated',
+      role: 'authenticated',
+      email: u.email,
+      app_metadata: { provider: 'google' },
+      user_metadata: { full_name: u.name },
+      created_at: '2026-01-01T00:00:00Z',
+    }
+  }
+
+  private session(userId: string) {
+    return {
+      access_token: fakeAccessToken(userId),
+      refresh_token: `refresh-${userId}`,
+      token_type: 'bearer',
+      expires_in: 3600 * 24 * 365 * 50,
+      expires_at: 4102444800,
+      user: this.user(userId),
+    }
+  }
+
   private now() {
     // 每次遞增 1 秒，確保建立時間有先後
     return new Date(Date.UTC(2026, 9, 1, 0, 0, this.seq++)).toISOString()
+  }
+
+  private caller(headers: Record<string, string>): Caller {
+    const bearer = headers['authorization']?.replace(/^Bearer /i, '') ?? ''
+    let userId: string | null = null
+    const parts = bearer.split('.')
+    if (parts.length === 3) {
+      try {
+        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString()) as { sub?: string }
+        if (payload.sub && this.users.some((u) => u.id === payload.sub)) userId = payload.sub
+      } catch {
+        // anon key 不是 JSON，當沒登入
+      }
+    }
+    return { userId, shareToken: headers['x-share-token'] ?? null }
+  }
+
+  private roleOf(c: Caller, groupId: string | undefined): Role | null {
+    if (!c.userId || !groupId) return null
+    return this.members.find((m) => m.group_id === groupId && m.user_id === c.userId)?.role ?? null
+  }
+
+  /** 對應 private.can_read：成員，或帶了這一群的看板連結 */
+  private canRead(c: Caller, groupId: string | undefined) {
+    if (this.roleOf(c, groupId)) return true
+    const g = this.groups.find((x) => x.id === groupId)
+    return Boolean(g?.share_token && c.shareToken === g.share_token)
+  }
+
+  /** 對應 private.check_role：回傳錯誤碼，沒問題回傳 null */
+  private checkRole(c: Caller, groupId: string | undefined, roles: Role[]): string | null {
+    if (!c.userId) return 'not_signed_in'
+    if (!groupId || !this.groups.some((g) => g.id === groupId)) return 'group_not_found'
+    const role = this.roleOf(c, groupId)
+    if (!role || !roles.includes(role)) return 'forbidden'
+    return null
   }
 
   private async handle(route: Route) {
@@ -96,44 +243,72 @@ export class FakeSupabase {
 
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
 
+    // ---------- 登入（假的 Google） ----------
+
+    // signInWithOAuth 把頁面導到這裡；直接帶 code 回到 redirect_to，像 Google 登入成功
+    if (path === '/auth/v1/authorize') {
+      const back = new URL(url.searchParams.get('redirect_to') ?? 'http://localhost:5199/')
+      back.searchParams.set('code', `code-${this.nextSignIn}`)
+      return route.fulfill({ status: 302, headers: { location: back.toString() } })
+    }
+    // 回來後用 code 換 session（PKCE）
+    if (path === '/auth/v1/token') {
+      const body = (req.postDataJSON() ?? {}) as { auth_code?: string; refresh_token?: string }
+      const userId = body.auth_code?.replace(/^code-/, '') ?? body.refresh_token?.replace(/^refresh-/, '')
+      if (!userId || !this.users.some((u) => u.id === userId))
+        return json({ error: 'invalid_grant', error_description: 'bad code' }, 400)
+      return json(this.session(userId))
+    }
+    if (path === '/auth/v1/logout') return route.fulfill({ status: 204, headers: CORS })
+    if (path === '/auth/v1/user') {
+      const c = this.caller(req.headers())
+      return c.userId ? json(this.user(c.userId)) : json({ message: 'not signed in' }, 401)
+    }
+
     if (req.method() === 'GET' && this.failReads) return route.abort('internetdisconnected')
 
+    const c = this.caller(req.headers())
+    const groupParam = url.searchParams.get('group_id')?.replace(/^eq\./, '')
+    /** RLS：只看得到能讀的牌群；前端有指定牌群時再篩一次 */
+    const visible = <T extends { group_id?: string }>(rows: T[]) =>
+      rows.filter((r) => {
+        const g = r.group_id ?? GROUP_ID
+        return this.canRead(c, g) && (!groupParam || groupParam === g)
+      })
+
     if (req.method() === 'GET' && path === '/rest/v1/records') {
-      const visible = this.records
-        .filter((r) => r.deleted_at === null)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at))
-      return json(visible.map(({ deleted_at: _deleted, ...r }) => r))
+      const rows = visible(this.records.filter((r) => r.deleted_at === null)).sort(
+        (a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at),
+      )
+      return json(rows.map(({ deleted_at: _deleted, group_id: _g, ...r }) => ({ created_by: null, ...r })))
     }
 
     // 排序由前端處理，這裡故意不排
     if (req.method() === 'GET' && path === '/rest/v1/known_players') {
       return json(
-        this.players.map((p) => ({ name: p.name, last_played_at: p.last_used, created_at: p.created_at })),
+        visible(this.players).map((p) => ({ name: p.name, last_played_at: p.last_used, created_at: p.created_at })),
       )
     }
 
     if (req.method() === 'GET' && path === '/rest/v1/venues') {
       return json(
-        this.venues.map((v) => ({ name: v.name, last_used_at: v.last_used, created_at: v.created_at })),
+        visible(this.venues).map((v) => ({ name: v.name, last_used_at: v.last_used, created_at: v.created_at })),
       )
     }
 
     // 前端抓進行中的牌局（status=eq.playing，新的在前），或某筆紀錄的牌局（record_id=eq.X）
     if (req.method() === 'GET' && path === '/rest/v1/live_games') {
       const recordId = url.searchParams.get('record_id')?.replace(/^eq\./, '')
-      if (recordId) return json(this.liveGames.filter((g) => g.record_id === recordId))
-      return json(
-        this.liveGames
-          .filter((g) => g.status === 'playing')
-          .sort((a, b) => b.created_at.localeCompare(a.created_at)),
-      )
+      const rows = visible(this.liveGames)
+      if (recordId) return json(rows.filter((g) => g.record_id === recordId))
+      return json(rows.filter((g) => g.status === 'playing').sort((a, b) => b.created_at.localeCompare(a.created_at)))
     }
 
     const rpc = /^\/rest\/v1\/rpc\/(\w+)$/.exec(path)
     if (req.method() === 'POST' && rpc) {
       this.rpcCalls.push(rpc[1])
       try {
-        return json(this.rpc(rpc[1], (req.postDataJSON() ?? {}) as Args))
+        return json(this.rpc(c, rpc[1], (req.postDataJSON() ?? {}) as Args))
       } catch (e) {
         // 與 PostgREST 對 raise exception 的回應相同
         return json({ code: 'P0001', message: (e as Error).message, details: null, hint: null }, 400)
@@ -144,116 +319,157 @@ export class FakeSupabase {
   }
 
   /** 名單中有就更新最近使用時間，沒有就加入 */
-  private touch(list: NameRow[], name: string, at: string): NameRow[] {
-    const existing = list.find((x) => x.name === name)
+  private touch(list: NameRow[], groupId: string, name: string, at: string): NameRow[] {
+    const existing = list.find((x) => x.name === name && (x.group_id ?? GROUP_ID) === groupId)
     if (existing) {
       existing.last_used = at
       return list
     }
-    return [...list, { name, last_used: at, created_at: at }]
+    return [...list, { name, last_used: at, created_at: at, group_id: groupId }]
   }
 
-  private rpc(fn: string, a: Args): unknown {
-    const pw = fn === 'change_edit_password' ? a.p_old_password : a.p_password
-    if (pw !== this.password) return { error: 'invalid_password' }
+  private inGroup = <T extends { group_id?: string }>(row: T, groupId: string) => (row.group_id ?? GROUP_ID) === groupId
 
+  /** 對應 private.check_record_owner：一般成員只能改自己記的 */
+  private checkRecordOwner(c: Caller, recordId: unknown) {
+    const r = this.records.find((x) => x.id === recordId && x.deleted_at === null)
+    if (!r) {
+      if (!c.userId) return { error: 'not_signed_in' }
+      throw new Error('record_not_found')
+    }
+    const group = r.group_id ?? GROUP_ID
+    let error = this.checkRole(c, group, ['admin', 'member'])
+    if (!error && this.roleOf(c, group) === 'member' && (r.created_by ?? null) !== c.userId) error = 'forbidden'
+    return { record: r, group, error }
+  }
+
+  /** 對應 private.check_live_writer */
+  private checkLiveWriter(c: Caller, gameId: unknown) {
+    if (!c.userId) return { error: 'not_signed_in' as string | null }
+    const game = this.liveGames.find((g) => g.id === gameId)
+    if (!game || !this.roleOf(c, game.group_id ?? GROUP_ID)) throw new Error('live_game_not_found')
+    return { game, error: this.checkRole(c, game.group_id ?? GROUP_ID, ['admin', 'member']) }
+  }
+
+  private saveRecordCore(groupId: string, recordId: unknown, a: Args, createdBy: string | null) {
+    const players = a.p_players as { name: string; score: number; rounds: number }[]
+    const at = this.now()
+    let record = this.records.find((r) => r.id === recordId && r.deleted_at === null)
+    if (recordId && !record) throw new Error('record_not_found')
+    if (!record) {
+      record = {
+        id: `rec-${this.seq}`,
+        group_id: groupId,
+        created_by: createdBy,
+        date: '',
+        venue: null,
+        house_fee: null,
+        house_fee_in_total: false,
+        created_at: at,
+        updated_at: at,
+        deleted_at: null,
+        record_players: [],
+      }
+      this.records.push(record)
+    }
+    const venue = String(a.p_venue ?? '').trim() || null
+    record.date = a.p_date as string
+    record.venue = venue
+    record.house_fee = (a.p_house_fee as number | null) ?? null
+    record.house_fee_in_total = Boolean(a.p_house_fee_in_total)
+    if (recordId) record.updated_at = at
+    record.record_players = players.map((p, i) => ({ id: `${record.id}-p${i}`, position: i + 1, ...p }))
+    for (const p of players) this.players = this.touch(this.players, groupId, p.name, at)
+    if (venue) this.venues = this.touch(this.venues, groupId, venue, at)
+    return record.id
+  }
+
+  private rpc(c: Caller, fn: string, a: Args): unknown {
+    const groupId = a.p_group_id as string | undefined
     switch (fn) {
-      case 'verify_edit_password':
-        return { ok: true }
-
+      // ---------- 紀錄 ----------
       case 'save_record': {
-        const players = a.p_players as { name: string; score: number; rounds: number }[]
-        const at = this.now()
-        let record = this.records.find((r) => r.id === a.p_record_id && r.deleted_at === null)
-        if (a.p_record_id && !record) throw new Error('record_not_found')
-        if (!record) {
-          record = {
-            id: `rec-${this.seq}`,
-            date: '',
-            venue: null,
-            house_fee: null,
-            house_fee_in_total: false,
-            created_at: at,
-            updated_at: at,
-            deleted_at: null,
-            record_players: [],
-          }
-          this.records.push(record)
+        if (a.p_record_id) {
+          const { error, group } = this.checkRecordOwner(c, a.p_record_id)
+          if (error) return { error }
+          if (group !== groupId) throw new Error('record_not_found')
+        } else {
+          const error = this.checkRole(c, groupId, ['admin', 'member'])
+          if (error) return { error }
         }
-        const venue = String(a.p_venue ?? '').trim() || null
-        record.date = a.p_date as string
-        record.venue = venue
-        record.house_fee = (a.p_house_fee as number | null) ?? null
-        record.house_fee_in_total = Boolean(a.p_house_fee_in_total)
-        if (a.p_record_id) record.updated_at = at
-        record.record_players = players.map((p, i) => ({
-          id: `${record.id}-p${i}`,
-          position: i + 1,
-          ...p,
-        }))
-        for (const p of players) this.players = this.touch(this.players, p.name, at)
-        if (venue) this.venues = this.touch(this.venues, venue, at)
-        return { ok: true, id: record.id }
+        return { ok: true, id: this.saveRecordCore(groupId!, a.p_record_id, a, c.userId) }
       }
 
+      case 'delete_record': {
+        const { error, record } = this.checkRecordOwner(c, a.p_record_id)
+        if (error) return { error }
+        record!.deleted_at = this.now()
+        return { ok: true }
+      }
+
+      // ---------- 名單（管理員） ----------
       case 'add_player':
       case 'add_venue': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
         const name = String(a.p_name ?? '').trim()
         if (!name || name.length > 30) return { error: 'invalid_name' }
         const list = fn === 'add_player' ? this.players : this.venues
-        const existed = list.some((x) => x.name === name)
-        if (!existed) list.push({ name, last_used: null, created_at: this.now() })
+        const existed = list.some((x) => x.name === name && this.inGroup(x, groupId!))
+        if (!existed) list.push({ name, last_used: null, created_at: this.now(), group_id: groupId })
         return { ok: true, existed }
       }
 
-      case 'forget_venue':
-        this.venues = this.venues.filter((v) => v.name !== a.p_name)
-        return { ok: true }
-
-      case 'delete_record': {
-        const r = this.records.find((x) => x.id === a.p_record_id)
-        if (r) r.deleted_at = this.now()
+      case 'forget_player':
+      case 'forget_venue': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
+        const keep = (x: NameRow) => !(x.name === a.p_name && this.inGroup(x, groupId!))
+        if (fn === 'forget_player') this.players = this.players.filter(keep)
+        else this.venues = this.venues.filter(keep)
         return { ok: true }
       }
 
-      case 'forget_player':
-        this.players = this.players.filter((p) => p.name !== a.p_name)
-        return { ok: true }
-
       case 'rename_player': {
+        const error = this.checkRole(c, groupId, ['admin'])
+        if (error) return { error }
         const from = String(a.p_old_name ?? '').trim()
         const to = String(a.p_new_name ?? '').trim()
         if (!from || !to || to.length > 30) return { error: 'invalid_name' }
         if (from === to) return { ok: true, merged: false, records: 0 }
-        const conflict = this.records.some(
-          (r) =>
-            r.record_players.some((p) => p.name === from) &&
-            r.record_players.some((p) => p.name === to),
+        const records = this.records.filter((r) => this.inGroup(r, groupId!))
+        const conflict = records.some(
+          (r) => r.record_players.some((p) => p.name === from) && r.record_players.some((p) => p.name === to),
         )
         if (conflict) return { error: 'name_conflict' }
         let count = 0
-        for (const r of this.records)
+        for (const r of records)
           for (const p of r.record_players)
             if (p.name === from) {
               p.name = to
               count++
             }
-        const old = this.players.find((p) => p.name === from)
-        const target = this.players.find((p) => p.name === to)
+        const roster = this.players.filter((p) => this.inGroup(p, groupId!))
+        const old = roster.find((p) => p.name === from)
+        const target = roster.find((p) => p.name === to)
         if (target && old) {
-          if (old.last_used && (!target.last_used || old.last_used > target.last_used))
-            target.last_used = old.last_used
+          if (old.last_used && (!target.last_used || old.last_used > target.last_used)) target.last_used = old.last_used
           this.players = this.players.filter((p) => p !== old)
         } else if (old) old.name = to
         return { ok: true, merged: Boolean(target), records: count }
       }
 
+      // ---------- 逐把計台 ----------
       case 'start_live_game': {
+        const error = this.checkRole(c, groupId, ['admin', 'member'])
+        if (error) return { error }
         // 資料庫端的驗證已在 supabase/tests 測過，這裡只存起來
         const at = this.now()
         const perJiang = a.p_house_fee_mode === 'per_jiang'
         const game: LiveGameRow = {
           id: `live-${this.seq}`,
+          group_id: groupId,
+          created_by: c.userId,
           date: a.p_date as string,
           venue: String(a.p_venue).trim(),
           base_amount: a.p_base_amount as number,
@@ -275,12 +491,12 @@ export class FakeSupabase {
 
       case 'save_hand':
       case 'delete_hand': {
-        const game = this.liveGames.find((g) => g.id === a.p_game_id)
-        if (!game) throw new Error('live_game_not_found')
-        if (game.status !== 'playing') throw new Error('live_game_not_playing')
+        const { game, error } = this.checkLiveWriter(c, a.p_game_id)
+        if (error) return { error }
+        if (game!.status !== 'playing') throw new Error('live_game_not_playing')
         const handNo = a.p_hand_no as number
-        const count = game.live_game_hands.length
-        const rows = [...game.live_game_hands].sort((x, y) => x.hand_no - y.hand_no)
+        const count = game!.live_game_hands.length
+        const rows = [...game!.live_game_hands].sort((x, y) => x.hand_no - y.hand_no)
         if (fn === 'save_hand') {
           if (handNo < 1 || handNo > count + 1) throw new Error('invalid_hand: 把號不正確')
           rows[handNo - 1] = {
@@ -298,25 +514,28 @@ export class FakeSupabase {
           rows.forEach((r, i) => (r.hand_no = i + 1))
         }
         // 和資料庫一樣：寫入後整場重播，不合法就不存
-        const candidate = toLiveGame({ ...game, live_game_hands: rows })
+        const candidate = toLiveGame({ ...game!, live_game_hands: rows })
         const replay = replayHands(candidate.settings, candidate.hands)
         if (!replay.ok) throw new Error(`invalid_hand: ${replay.message}`)
-        game.live_game_hands = rows
-        game.updated_at = this.now()
+        game!.live_game_hands = rows
+        game!.updated_at = this.now()
         return { ok: true }
       }
 
       case 'abandon_live_game': {
-        const game = this.liveGames.find((g) => g.id === a.p_game_id && g.status === 'playing')
-        if (game) game.status = 'abandoned'
+        const { game, error } = this.checkLiveWriter(c, a.p_game_id)
+        if (error) return { error }
+        if (this.roleOf(c, game!.group_id ?? GROUP_ID) !== 'admin' && game!.created_by !== c.userId)
+          return { error: 'forbidden' }
+        if (game!.status === 'playing') game!.status = 'abandoned'
         return { ok: true }
       }
 
       case 'finish_live_game': {
-        const game = this.liveGames.find((g) => g.id === a.p_game_id)
-        if (!game) throw new Error('live_game_not_found')
-        if (game.status !== 'playing') throw new Error('live_game_not_playing')
-        const live = toLiveGame(game)
+        const { game, error } = this.checkLiveWriter(c, a.p_game_id)
+        if (error) return { error }
+        if (game!.status !== 'playing') throw new Error('live_game_not_playing')
+        const live = toLiveGame(game!)
         const replay = replayHands(live.settings, live.hands)
         if (!replay.ok) throw new Error(`invalid_hand: ${replay.message}`)
         if (live.hands.length === 0) throw new Error('invalid_live_game: 還沒有記任何一把')
@@ -327,24 +546,70 @@ export class FakeSupabase {
           return { name: t.name, score: t.score, rounds: r.rounds }
         })
         const perJiang = live.settings.houseFee.mode === 'per_jiang'
-        const saved = this.rpc('save_record', {
-          p_password: a.p_password,
-          p_record_id: null,
-          p_date: game.date,
-          p_venue: game.venue,
-          p_house_fee: perJiang ? replay.houseFeeTotal : (a.p_house_fee ?? null),
-          p_house_fee_in_total: perJiang,
-          p_players: players,
-        }) as { id: string }
-        game.status = 'finished'
-        game.record_id = saved.id
-        return { ok: true, recordId: saved.id }
+        // 紀錄算開局的人記的
+        const id = this.saveRecordCore(
+          game!.group_id ?? GROUP_ID,
+          null,
+          {
+            p_date: game!.date,
+            p_venue: game!.venue,
+            p_house_fee: perJiang ? replay.houseFeeTotal : (a.p_house_fee ?? null),
+            p_house_fee_in_total: perJiang,
+            p_players: players,
+          },
+          game!.created_by ?? null,
+        )
+        game!.status = 'finished'
+        game!.record_id = id
+        return { ok: true, recordId: id }
       }
 
-      case 'change_edit_password':
-        if (String(a.p_new_password).length < 8) return { error: 'password_too_short' }
-        this.password = String(a.p_new_password)
-        return { ok: true }
+      // ---------- 牌群 ----------
+      case 'my_groups': {
+        if (!c.userId) return { error: 'not_signed_in' }
+        const mine = this.members
+          .filter((m) => m.user_id === c.userId)
+          .sort((x, y) => x.joined_at.localeCompare(y.joined_at))
+          .map((m) => ({ id: m.group_id, name: this.groups.find((g) => g.id === m.group_id)!.name, role: m.role }))
+        return { ok: true, groups: mine }
+      }
+
+      case 'create_group': {
+        if (!c.userId) return { error: 'not_signed_in' }
+        const name = String(a.p_name ?? '').trim()
+        if (!name || name.length > 30) return { error: 'invalid_name' }
+        const id = `g-${this.seq++}`
+        this.groups.push({ id, name, share_token: null })
+        this.members.push({ group_id: id, user_id: c.userId, role: 'admin', joined_at: this.now() })
+        return { ok: true, id }
+      }
+
+      case 'get_shared_group': {
+        const g = this.groups.find((x) => x.share_token && x.share_token === a.p_token)
+        if (!g) return { error: 'share_link_invalid' }
+        return { ok: true, group: { id: g.id, name: g.name } }
+      }
+
+      case 'get_invite':
+      case 'accept_invite': {
+        if (fn === 'accept_invite' && !c.userId) return { error: 'not_signed_in' }
+        const i = this.invites.find((x) => x.token === a.p_token && !x.revoked && x.expires_at > '2026-12-31')
+        if (!i) return { error: 'invite_invalid' }
+        const current = this.roleOf(c, i.group_id)
+        if (fn === 'get_invite') {
+          return {
+            ok: true,
+            groupId: i.group_id,
+            groupName: this.groups.find((g) => g.id === i.group_id)!.name,
+            role: i.role,
+            expiresAt: i.expires_at,
+            currentRole: current,
+          }
+        }
+        if (current) return { ok: true, groupId: i.group_id, role: current, joined: false }
+        this.members.push({ group_id: i.group_id, user_id: c.userId!, role: i.role, joined_at: this.now() })
+        return { ok: true, groupId: i.group_id, role: i.role, joined: true }
+      }
     }
     return { error: 'unknown' }
   }

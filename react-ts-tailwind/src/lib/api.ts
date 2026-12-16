@@ -11,9 +11,14 @@ import type {
 } from '../types'
 
 export type ApiErrorCode =
-  | 'invalid_password'
-  | 'too_many_attempts'
-  | 'password_not_set'
+  | 'not_signed_in'
+  | 'forbidden'
+  | 'group_not_found'
+  | 'invite_invalid'
+  | 'share_link_invalid'
+  | 'last_admin'
+  | 'invalid_role'
+  | 'member_not_found'
   | 'invalid_record'
   | 'invalid_name'
   | 'record_not_found'
@@ -26,9 +31,14 @@ export type ApiErrorCode =
   | 'unknown'
 
 const MESSAGES: Record<ApiErrorCode, string> = {
-  invalid_password: '密碼錯誤',
-  too_many_attempts: '密碼錯誤次數太多，請 10 分鐘後再試',
-  password_not_set: '尚未設定編輯密碼，請先在 Supabase 執行 set-password.sql',
+  not_signed_in: '請先登入',
+  forbidden: '你沒有權限做這件事',
+  group_not_found: '找不到這個牌群',
+  invite_invalid: '邀請連結無效或已過期',
+  share_link_invalid: '看板連結無效或已關閉',
+  last_admin: '牌群至少要有一位管理員',
+  invalid_role: '角色不正確',
+  member_not_found: '找不到這位成員',
   invalid_record: '資料不正確',
   invalid_name: '名稱需為 1 到 30 個字',
   record_not_found: '找不到這筆紀錄，可能已被刪除',
@@ -51,12 +61,25 @@ export class ApiError extends Error {
   }
 }
 
-/** 密碼錯誤或尚未設定：前端要回到唯讀 */
-export function isPasswordError(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.code === 'invalid_password' || error.code === 'password_not_set')
-  )
+/** 登入過期或被移出牌群：前端要重新讀取身分 */
+export function isAuthError(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === 'not_signed_in' || error.code === 'forbidden')
+}
+
+/** 牌群成員的角色 */
+export type GroupRole = 'admin' | 'member' | 'viewer'
+
+/** 我加入的牌群 */
+export type MyGroup = { id: string; name: string; role: GroupRole }
+
+/** 邀請連結的資訊（加入頁顯示用） */
+export type InviteInfo = {
+  groupId: string
+  groupName: string
+  role: GroupRole
+  expiresAt: string
+  /** 登入時：目前在這一群的角色（還不是成員為 null） */
+  currentRole: GroupRole | null
 }
 
 export function toApiError(error: unknown): ApiError {
@@ -78,6 +101,7 @@ const KNOWN_CODES = new Set<string>(Object.keys(MESSAGES))
 
 type RecordRow = {
   id: string
+  created_by: string | null
   date: string
   venue: string | null
   house_fee: number | null
@@ -114,6 +138,7 @@ export function toGameRecord(row: RecordRow): GameRecord {
     houseFeeInTotal: row.house_fee_in_total,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    createdBy: row.created_by ?? null,
   }
 }
 
@@ -140,6 +165,7 @@ export type LiveGameRow = {
   house_fee_times: number | null
   allow_multi_win: boolean
   status: LiveGame['status']
+  created_by?: string | null
   created_at: string
   updated_at: string
   live_game_hands: LiveHandRow[]
@@ -175,14 +201,15 @@ export function toLiveGame(row: LiveGameRow): LiveGame {
       })),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    createdBy: row.created_by ?? null,
   }
 }
 
 const LIVE_GAME_COLUMNS =
-  'id, date, venue, base_amount, tai_amount, first_dealer, seats, house_fee_mode, house_fee_amount, house_fee_times, allow_multi_win, status, created_at, updated_at, live_game_hands (hand_no, seats, result, winner_seats, tais, loser_seat, top_up)'
+  'id, date, venue, base_amount, tai_amount, first_dealer, seats, house_fee_mode, house_fee_amount, house_fee_times, allow_multi_win, status, created_by, created_at, updated_at, live_game_hands (hand_no, seats, result, winner_seats, tais, loser_seat, top_up)'
 
 const RECORD_COLUMNS =
-  'id, date, venue, house_fee, house_fee_in_total, created_at, updated_at, record_players (id, position, name, score, rounds)'
+  'id, date, venue, house_fee, house_fee_in_total, created_by, created_at, updated_at, record_players (id, position, name, score, rounds)'
 
 export function createApi(client: SupabaseClient) {
   /** 呼叫寫入函式。函式以 {"ok": true} 或 {"error": code} 回應 */
@@ -202,11 +229,12 @@ export function createApi(client: SupabaseClient) {
   }
 
   return {
-    async fetchRecords(): Promise<GameRecord[]> {
+    async fetchRecords(groupId: string): Promise<GameRecord[]> {
       try {
         const { data, error } = await client
           .from('records')
           .select(RECORD_COLUMNS)
+          .eq('group_id', groupId)
           .order('date', { ascending: false })
           .order('created_at', { ascending: false })
         if (error) throw error
@@ -216,11 +244,12 @@ export function createApi(client: SupabaseClient) {
       }
     },
 
-    async fetchKnownPlayers(): Promise<KnownPlayer[]> {
+    async fetchKnownPlayers(groupId: string): Promise<KnownPlayer[]> {
       try {
         const { data, error } = await client
           .from('known_players')
           .select('name, last_played_at, created_at')
+          .eq('group_id', groupId)
         if (error) throw error
         return (data as KnownPlayerRow[])
           .sort(byRecent((p) => p.last_played_at))
@@ -230,9 +259,12 @@ export function createApi(client: SupabaseClient) {
       }
     },
 
-    async fetchVenues(): Promise<Venue[]> {
+    async fetchVenues(groupId: string): Promise<Venue[]> {
       try {
-        const { data, error } = await client.from('venues').select('name, last_used_at, created_at')
+        const { data, error } = await client
+          .from('venues')
+          .select('name, last_used_at, created_at')
+          .eq('group_id', groupId)
         if (error) throw error
         return (data as VenueRow[])
           .sort(byRecent((v) => v.last_used_at))
@@ -242,14 +274,10 @@ export function createApi(client: SupabaseClient) {
       }
     },
 
-    async verifyPassword(password: string): Promise<void> {
-      await rpc('verify_edit_password', { p_password: password })
-    },
-
     /** 新增（id 為 null）或編輯，回傳紀錄 id */
-    async saveRecord(password: string, id: string | null, input: GameRecordInput): Promise<string> {
+    async saveRecord(groupId: string, id: string | null, input: GameRecordInput): Promise<string> {
       const data = await rpc('save_record', {
-        p_password: password,
+        p_group_id: groupId,
         p_record_id: id,
         p_date: input.date,
         p_venue: input.venue ?? null,
@@ -260,37 +288,38 @@ export function createApi(client: SupabaseClient) {
       return String(data.id)
     },
 
-    async deleteRecord(password: string, id: string): Promise<void> {
-      await rpc('delete_record', { p_password: password, p_record_id: id })
+    async deleteRecord(id: string): Promise<void> {
+      await rpc('delete_record', { p_record_id: id })
     },
 
-    async addPlayer(password: string, name: string): Promise<void> {
-      await rpc('add_player', { p_password: password, p_name: name })
+    async addPlayer(groupId: string, name: string): Promise<void> {
+      await rpc('add_player', { p_group_id: groupId, p_name: name })
     },
 
-    async forgetPlayer(password: string, name: string): Promise<void> {
-      await rpc('forget_player', { p_password: password, p_name: name })
+    async forgetPlayer(groupId: string, name: string): Promise<void> {
+      await rpc('forget_player', { p_group_id: groupId, p_name: name })
     },
 
     /** 改名，所有紀錄一起更新；新名字已在名單中時合併兩人 */
-    async renamePlayer(password: string, oldName: string, newName: string): Promise<void> {
-      await rpc('rename_player', { p_password: password, p_old_name: oldName, p_new_name: newName })
+    async renamePlayer(groupId: string, oldName: string, newName: string): Promise<void> {
+      await rpc('rename_player', { p_group_id: groupId, p_old_name: oldName, p_new_name: newName })
     },
 
-    async addVenue(password: string, name: string): Promise<void> {
-      await rpc('add_venue', { p_password: password, p_name: name })
+    async addVenue(groupId: string, name: string): Promise<void> {
+      await rpc('add_venue', { p_group_id: groupId, p_name: name })
     },
 
-    async forgetVenue(password: string, name: string): Promise<void> {
-      await rpc('forget_venue', { p_password: password, p_name: name })
+    async forgetVenue(groupId: string, name: string): Promise<void> {
+      await rpc('forget_venue', { p_group_id: groupId, p_name: name })
     },
 
     /** 進行中的逐把牌局，新開的在前 */
-    async fetchLiveGames(): Promise<LiveGame[]> {
+    async fetchLiveGames(groupId: string): Promise<LiveGame[]> {
       try {
         const { data, error } = await client
           .from('live_games')
           .select(LIVE_GAME_COLUMNS)
+          .eq('group_id', groupId)
           .eq('status', 'playing')
           .order('created_at', { ascending: false })
         if (error) throw error
@@ -316,11 +345,11 @@ export function createApi(client: SupabaseClient) {
     },
 
     /** 開一場逐把牌局，回傳牌局 id */
-    async startLiveGame(password: string, input: LiveGameInput): Promise<string> {
+    async startLiveGame(groupId: string, input: LiveGameInput): Promise<string> {
       const { settings: s } = input
       const fee = s.houseFee
       const data = await rpc('start_live_game', {
-        p_password: password,
+        p_group_id: groupId,
         p_date: input.date,
         p_venue: input.venue,
         p_base_amount: s.baseAmount,
@@ -336,9 +365,8 @@ export function createApi(client: SupabaseClient) {
     },
 
     /** 新增（handNo = 目前把數 + 1）或修改某一把，把號從 1 開始 */
-    async saveHand(password: string, gameId: string, handNo: number, hand: LiveHand): Promise<void> {
+    async saveHand(gameId: string, handNo: number, hand: LiveHand): Promise<void> {
       await rpc('save_hand', {
-        p_password: password,
         p_game_id: gameId,
         p_hand_no: handNo,
         p_seats: hand.seats,
@@ -351,24 +379,54 @@ export function createApi(client: SupabaseClient) {
     },
 
     /** 刪除某一把，後面的把號往前補 */
-    async deleteHand(password: string, gameId: string, handNo: number): Promise<void> {
-      await rpc('delete_hand', { p_password: password, p_game_id: gameId, p_hand_no: handNo })
+    async deleteHand(gameId: string, handNo: number): Promise<void> {
+      await rpc('delete_hand', { p_game_id: gameId, p_hand_no: handNo })
     },
 
     /** 放棄這場：不產生紀錄，牌局與逐把從畫面上消失（資料庫軟刪除） */
-    async abandonLiveGame(password: string, gameId: string): Promise<void> {
-      await rpc('abandon_live_game', { p_password: password, p_game_id: gameId })
+    async abandonLiveGame(gameId: string): Promise<void> {
+      await rpc('abandon_live_game', { p_game_id: gameId })
     },
 
     /** 結束牌局：依重播結果產生一筆紀錄，回傳紀錄 id */
-    async finishLiveGame(password: string, gameId: string, input: FinishInput): Promise<string> {
+    async finishLiveGame(gameId: string, input: FinishInput): Promise<string> {
       const data = await rpc('finish_live_game', {
-        p_password: password,
         p_game_id: gameId,
         p_house_fee: input.houseFee,
         p_rounds: input.rounds,
       })
       return String(data.recordId)
+    },
+
+    // ---------- 牌群 ----------
+
+    /** 我加入的牌群（先加入的在前） */
+    async myGroups(): Promise<MyGroup[]> {
+      const data = await rpc('my_groups', {})
+      return data.groups as MyGroup[]
+    },
+
+    /** 建立牌群，自己是管理員；回傳牌群 id */
+    async createGroup(name: string): Promise<string> {
+      const data = await rpc('create_group', { p_name: name })
+      return String(data.id)
+    },
+
+    /** 看板連結：用字串找到牌群 */
+    async getSharedGroup(token: string): Promise<{ id: string; name: string }> {
+      const data = await rpc('get_shared_group', { p_token: token })
+      return data.group as { id: string; name: string }
+    },
+
+    async getInvite(token: string): Promise<InviteInfo> {
+      const { ok: _ok, ...info } = await rpc('get_invite', { p_token: token })
+      return info as unknown as InviteInfo
+    },
+
+    /** 加入牌群；已經是成員時角色不變 */
+    async acceptInvite(token: string): Promise<{ groupId: string; role: GroupRole; joined: boolean }> {
+      const data = await rpc('accept_invite', { p_token: token })
+      return { groupId: String(data.groupId), role: data.role as GroupRole, joined: Boolean(data.joined) }
     },
   }
 }
