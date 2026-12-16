@@ -18,6 +18,7 @@ export type HandTransactionReason =
   | 'self_draw' // 自摸（閒家自摸時莊家那筆已含莊家加成）
   | 'house_fee_self_draw' // 自摸抽東
   | 'house_fee_top_up' // 補東
+  | 'false_win' // 詐胡：詐胡者賠三家
 
 export type HandTransaction = {
   /** 付款座位 */
@@ -136,6 +137,11 @@ export function validateHand(
       if (hand.wins.length !== 1) return '自摸只能有一位胡牌者'
       if (hand.loserSeat !== undefined) return '自摸不能有放槍者'
       break
+    case 'false_win':
+      // 詐胡不是真的胡牌，沒有莊台下限
+      if (hand.wins.length !== 1) return '詐胡只能有一位詐胡者'
+      if (hand.loserSeat !== undefined) return '詐胡不能有放槍者'
+      return null
     case 'discard': {
       if (hand.loserSeat === undefined || !isSeat(hand.loserSeat)) return '請選擇放槍者'
       if (hand.wins.length === 0) return '請選擇胡牌者'
@@ -187,6 +193,14 @@ export function scoreHand(
     for (const { seat, tai } of hand.wins) {
       transactions.push({ from: hand.loserSeat!, to: seat, amount: payment(tai), reason: 'discard' })
     }
+  } else if (hand.result === 'false_win') {
+    // 詐胡者賠另外三家，每家一份「底＋台數×每台」，不加莊台
+    const { seat: cheater, tai } = hand.wins[0]
+    for (let seat = 0; seat < 4; seat++) {
+      if (seat !== cheater) {
+        transactions.push({ from: cheater, to: seat, amount: payment(tai), reason: 'false_win' })
+      }
+    }
   }
 
   // 東錢：先算自摸抽東，再算補東，兩者都計入本將已收次數
@@ -219,9 +233,12 @@ export function scoreHand(
     else amounts[t.to] += t.amount
   }
 
-  // 換莊與局數（JueSuan getDealerUpdate、getWindRoundUpdate）；北底之後進入下一將
+  // 換莊與局數（JueSuan getDealerUpdate、getWindRoundUpdate）；北底之後進入下一將。
+  // 詐胡比照流局：莊家連莊
   const dealerKeeps =
-    hand.result === 'draw' || hand.wins.some((w) => w.seat === state.dealerSeat)
+    hand.result === 'draw' ||
+    hand.result === 'false_win' ||
+    hand.wins.some((w) => w.seat === state.dealerSeat)
   let next: TableState
   if (dealerKeeps) {
     next = { ...state, streak: state.streak + 1, houseFeeCount }

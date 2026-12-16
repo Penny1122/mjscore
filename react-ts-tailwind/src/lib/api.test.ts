@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { ApiError, createApi, isPasswordError, toApiError, toGameRecord } from './api'
+import {
+  ApiError,
+  createApi,
+  isPasswordError,
+  toApiError,
+  toGameRecord,
+  toLiveGame,
+  type LiveGameRow,
+} from './api'
 
 type Result = { data: unknown; error: unknown }
 
@@ -9,6 +17,7 @@ function fakeClient(opts: { select?: Result; rpc?: Result | Error }) {
   const builder = {
     select: vi.fn(() => builder),
     order: vi.fn(() => builder),
+    eq: vi.fn(() => builder),
     then: (resolve: (r: Result) => unknown) =>
       Promise.resolve(opts.select ?? { data: [], error: null }).then(resolve),
   }
@@ -138,5 +147,153 @@ describe('createApi', () => {
   it('rpc 丟出例外', async () => {
     const { client } = fakeClient({ rpc: new TypeError('Failed to fetch') })
     await expect(createApi(client).forgetPlayer('pw', 'A')).rejects.toMatchObject({ code: 'network' })
+  })
+})
+
+const liveRow: LiveGameRow = {
+  id: 'g1',
+  date: '2026-12-15',
+  venue: '阿明家',
+  base_amount: 100,
+  tai_amount: 20,
+  first_dealer: 1,
+  seats: ['A', 'B', 'C', 'D'],
+  house_fee_mode: 'per_jiang',
+  house_fee_amount: 100,
+  house_fee_times: 3,
+  allow_multi_win: true,
+  status: 'playing',
+  created_at: '2026-12-15T10:00:00Z',
+  updated_at: '2026-12-15T10:05:00Z',
+  live_game_hands: [
+    { hand_no: 2, seats: ['A', 'B', 'C', 'E'], result: 'draw', winner_seats: [], tais: [], loser_seat: null, top_up: [0, 100, 0, 0] },
+    { hand_no: 1, seats: ['A', 'B', 'C', 'D'], result: 'discard', winner_seats: [0, 2], tais: [3, 0], loser_seat: 1, top_up: [0, 0, 0, 0] },
+  ],
+}
+
+describe('逐把計台', () => {
+  it('toLiveGame 轉換欄位，每一把依把號排序', () => {
+    const g = toLiveGame(liveRow)
+    expect(g.settings).toEqual({
+      baseAmount: 100,
+      taiAmount: 20,
+      firstDealer: 1,
+      houseFee: { mode: 'per_jiang', amount: 100, times: 3 },
+      allowMultiWin: true,
+    })
+    expect(g.hands).toEqual([
+      { seats: ['A', 'B', 'C', 'D'], result: 'discard', wins: [{ seat: 0, tai: 3 }, { seat: 2, tai: 0 }], loserSeat: 1, topUp: [0, 0, 0, 0] },
+      { seats: ['A', 'B', 'C', 'E'], result: 'draw', wins: [], loserSeat: undefined, topUp: [0, 100, 0, 0] },
+    ])
+  })
+
+  it('東錢不計入時不帶金額與次數', () => {
+    const g = toLiveGame({ ...liveRow, house_fee_mode: 'none', house_fee_amount: null, house_fee_times: null })
+    expect(g.settings.houseFee).toEqual({ mode: 'none' })
+  })
+
+  it('fetchLiveGames 只抓進行中的牌局', async () => {
+    const { client, builder } = fakeClient({ select: { data: [liveRow], error: null } })
+    const games = await createApi(client).fetchLiveGames()
+    expect(client.from).toHaveBeenCalledWith('live_games')
+    expect(builder.eq).toHaveBeenCalledWith('status', 'playing')
+    expect(games.map((g) => g.id)).toEqual(['g1'])
+  })
+
+  it('fetchLiveGameByRecord 依紀錄 id 找產生它的牌局，沒有回傳 null', async () => {
+    const found = fakeClient({ select: { data: [liveRow], error: null } })
+    expect((await createApi(found.client).fetchLiveGameByRecord('rec-1'))?.id).toBe('g1')
+    expect(found.builder.eq).toHaveBeenCalledWith('record_id', 'rec-1')
+    const none = fakeClient({ select: { data: [], error: null } })
+    expect(await createApi(none.client).fetchLiveGameByRecord('rec-2')).toBeNull()
+  })
+
+  it('startLiveGame 送出開局設定', async () => {
+    const { client, rpc } = fakeClient({ rpc: { data: { ok: true, id: 'g9' }, error: null } })
+    const id = await createApi(client).startLiveGame('pw', {
+      date: '2026-12-15',
+      venue: '阿明家',
+      seats: ['A', 'B', 'C', 'D'],
+      settings: { baseAmount: 50, taiAmount: 10, firstDealer: 3, houseFee: { mode: 'none' }, allowMultiWin: false },
+    })
+    expect(id).toBe('g9')
+    expect(rpc).toHaveBeenCalledWith('start_live_game', {
+      p_password: 'pw',
+      p_date: '2026-12-15',
+      p_venue: '阿明家',
+      p_base_amount: 50,
+      p_tai_amount: 10,
+      p_first_dealer: 3,
+      p_seats: ['A', 'B', 'C', 'D'],
+      p_house_fee_mode: 'none',
+      p_house_fee_amount: null,
+      p_house_fee_times: null,
+      p_allow_multi_win: false,
+    })
+  })
+
+  it('資料庫的牌局錯誤帶出原因', () => {
+    expect(toApiError({ message: 'invalid_hand: 第 2 把：莊家胡牌的台數不能少於 3 台（含莊台）' })).toMatchObject({
+      code: 'invalid_hand',
+      message: '這一把不正確：第 2 把：莊家胡牌的台數不能少於 3 台（含莊台）',
+    })
+    expect(toApiError({ message: 'invalid_live_game: 每台必須是正整數' }).code).toBe('invalid_live_game')
+    expect(toApiError({ message: 'live_game_not_playing' }).code).toBe('live_game_not_playing')
+  })
+})
+
+describe('逐把計台：每一把', () => {
+  it('saveHand 送出座位、結果、胡牌者與台數、補東', async () => {
+    const { client, rpc } = fakeClient({})
+    await createApi(client).saveHand('pw', 'g1', 3, {
+      seats: ['A', 'B', 'C', 'D'],
+      result: 'discard',
+      wins: [{ seat: 0, tai: 3 }, { seat: 2, tai: 0 }],
+      loserSeat: 1,
+      topUp: [0, 0, 100, 0],
+    })
+    expect(rpc).toHaveBeenCalledWith('save_hand', {
+      p_password: 'pw',
+      p_game_id: 'g1',
+      p_hand_no: 3,
+      p_seats: ['A', 'B', 'C', 'D'],
+      p_result: 'discard',
+      p_winner_seats: [0, 2],
+      p_tais: [3, 0],
+      p_loser_seat: 1,
+      p_top_up: [0, 0, 100, 0],
+    })
+  })
+
+  it('自摸、流局時放槍者送 null', async () => {
+    const { client, rpc } = fakeClient({})
+    await createApi(client).saveHand('pw', 'g1', 1, {
+      seats: ['A', 'B', 'C', 'D'],
+      result: 'draw',
+      wins: [],
+      topUp: [0, 0, 0, 0],
+    })
+    expect(rpc).toHaveBeenCalledWith('save_hand', expect.objectContaining({ p_loser_seat: null, p_winner_seats: [] }))
+  })
+
+  it('deleteHand', async () => {
+    const { client, rpc } = fakeClient({})
+    await createApi(client).deleteHand('pw', 'g1', 2)
+    expect(rpc).toHaveBeenCalledWith('delete_hand', { p_password: 'pw', p_game_id: 'g1', p_hand_no: 2 })
+  })
+
+  it('finishLiveGame 送出東錢與將數，回傳紀錄 id', async () => {
+    const { client, rpc } = fakeClient({ rpc: { data: { ok: true, recordId: 'rec-7' }, error: null } })
+    const id = await createApi(client).finishLiveGame('pw', 'g1', {
+      houseFee: null,
+      rounds: [{ name: 'A', rounds: 2 }],
+    })
+    expect(id).toBe('rec-7')
+    expect(rpc).toHaveBeenCalledWith('finish_live_game', {
+      p_password: 'pw',
+      p_game_id: 'g1',
+      p_house_fee: null,
+      p_rounds: [{ name: 'A', rounds: 2 }],
+    })
   })
 })

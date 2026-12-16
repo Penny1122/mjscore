@@ -40,8 +40,8 @@ export type KnownPlayer = {
   lastPlayedAt: string | null
 }
 
-/** 逐把計台：一把的結果 */
-export type HandResultType = 'discard' | 'self_draw' | 'draw'
+/** 逐把計台：一把的結果；false_win = 詐胡（詐胡者賠三家） */
+export type HandResultType = 'discard' | 'self_draw' | 'draw' | 'false_win'
 
 /** 逐把計台：一位胡牌者 */
 export type HandWin = {
@@ -53,10 +53,10 @@ export type HandWin = {
 
 /** 逐把計台：一把的事實（只存這些，其他由重播算出） */
 export type LiveHand = {
-  /** 這一把四個座位的人（東南西北順序） */
+  /** 這一把四個座位的人，依逆時針排列 */
   seats: [string, string, string, string]
   result: HandResultType
-  /** 流局為空、自摸 1 位、放槍 1～3 位 */
+  /** 流局為空、自摸 1 位、放槍 1～3 位；詐胡 1 位（詐胡者與要賠的台數） */
   wins: HandWin[]
   /** 放槍者座位；自摸、流局為 undefined */
   loserSeat?: number
@@ -81,6 +81,25 @@ export type LiveGameSettings = {
   /** 允許一炮多響 */
   allowMultiWin: boolean
 }
+
+/** 逐把計台：一場牌局 */
+export type LiveGame = {
+  id: string
+  /** YYYY-MM-DD */
+  date: string
+  venue: string
+  settings: LiveGameSettings
+  /** 開局時的四個座位（東南西北） */
+  seats: [string, string, string, string]
+  status: 'playing' | 'finished' | 'abandoned'
+  /** 依把號排序 */
+  hands: LiveHand[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** 開局時送出的內容 */
+export type LiveGameInput = Pick<LiveGame, 'date' | 'venue' | 'settings' | 'seats'>
 
 /** 場地名單 */
 export type Venue = {

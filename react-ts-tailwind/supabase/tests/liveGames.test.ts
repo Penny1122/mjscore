@@ -138,6 +138,9 @@ const dc = (loserSeat: number, wins: [number, number][], x: Partial<LiveHand> = 
   seats: SEATS, result: 'discard', wins: wins.map(([seat, tai]) => ({ seat, tai })), loserSeat, topUp: zero, ...x,
 })
 const dr = (x: Partial<LiveHand> = {}): LiveHand => ({ seats: SEATS, result: 'draw', wins: [], topUp: zero, ...x })
+const fw = (seat: number, tai: number, x: Partial<LiveHand> = {}): LiveHand => ({
+  seats: SEATS, result: 'false_win', wins: [{ seat, tai }], topUp: zero, ...x,
+})
 const passDealer = (dealer: number) => dc((dealer + 1) % 4, [[(dealer + 2) % 4, 1]])
 
 const cases: [string, LiveGameSettings, LiveHand[]][] = [
@@ -161,6 +164,8 @@ const cases: [string, LiveGameSettings, LiveHand[]][] = [
   ['換人', base, [dc(3, [[1, 1]]), dc(3, [[1, 1]], { seats: ['A', 'B', 'C', 'E'] })]],
   ['同一把重複的人', base, [dr(), dr({ seats: ['A', 'B', 'A', 'D'] })]],
   ['名字超過 30 字', base, [dr(), dr({ seats: ['A', 'B', 'C', '一'.repeat(31)] })]],
+  ['詐胡賠三家、莊家連莊', fee(100, 2), [fw(2, 3), fw(0, 0, { topUp: [0, 100, 0, 0] }), sd(0, 5)]],
+  ['詐胡只能一位、不能有放槍者', base, [fw(1, 1), { ...fw(1, 1), loserSeat: 2 }]],
 ]
 
 describe('固定案例：前端與資料庫結果一致', () => {
@@ -236,6 +241,7 @@ describe('隨機牌局：前端與資料庫結果一致', () => {
         }
         const r = rand()
         if (r < 0.15) return { seats, result: 'draw', wins: [], topUp }
+        if (r < 0.2) return { seats, result: 'false_win', wins: [{ seat: int(0, 3), tai: int(0, 5) }], topUp }
         if (r < 0.5) {
           const seat = int(0, 3)
           return { seats, result: 'self_draw', wins: [{ seat, tai: taiFor(seat) }], topUp }

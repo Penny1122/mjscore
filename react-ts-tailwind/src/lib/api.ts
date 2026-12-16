@@ -1,5 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { GameRecord, GameRecordInput, KnownPlayer, Venue } from '../types'
+import type { FinishInput } from './liveResult'
+import type {
+  GameRecord,
+  GameRecordInput,
+  KnownPlayer,
+  LiveGame,
+  LiveGameInput,
+  LiveHand,
+  Venue,
+} from '../types'
 
 export type ApiErrorCode =
   | 'invalid_password'
@@ -9,6 +18,10 @@ export type ApiErrorCode =
   | 'invalid_name'
   | 'record_not_found'
   | 'name_conflict'
+  | 'invalid_live_game'
+  | 'invalid_hand'
+  | 'live_game_not_found'
+  | 'live_game_not_playing'
   | 'network'
   | 'unknown'
 
@@ -20,6 +33,10 @@ const MESSAGES: Record<ApiErrorCode, string> = {
   invalid_name: '名稱需為 1 到 30 個字',
   record_not_found: '找不到這筆紀錄，可能已被刪除',
   name_conflict: '有紀錄同時出現這兩個名字，不能合併',
+  invalid_live_game: '牌局設定不正確',
+  invalid_hand: '這一把不正確',
+  live_game_not_found: '找不到這場牌局，可能已被放棄',
+  live_game_not_playing: '這場牌局已經結束',
   network: '無法連線，請檢查網路後再試',
   unknown: '發生錯誤，請稍後再試',
 }
@@ -49,9 +66,11 @@ export function toApiError(error: unknown): ApiError {
   if (/failed to fetch|networkerror|load failed|network request failed/i.test(message)) {
     return new ApiError('network')
   }
-  const invalid = /invalid_record:\s*(.*)/.exec(message)
-  if (invalid) return new ApiError('invalid_record', invalid[1])
+  const invalid = /(invalid_record|invalid_live_game|invalid_hand):\s*(.*)/.exec(message)
+  if (invalid) return new ApiError(invalid[1] as ApiErrorCode, invalid[2])
   if (message.includes('record_not_found')) return new ApiError('record_not_found')
+  if (message.includes('live_game_not_found')) return new ApiError('live_game_not_found')
+  if (message.includes('live_game_not_playing')) return new ApiError('live_game_not_playing')
   return new ApiError('unknown', message || undefined)
 }
 
@@ -97,6 +116,70 @@ export function toGameRecord(row: RecordRow): GameRecord {
     updatedAt: row.updated_at,
   }
 }
+
+type LiveHandRow = {
+  hand_no: number
+  seats: string[]
+  result: LiveHand['result']
+  winner_seats: number[]
+  tais: number[]
+  loser_seat: number | null
+  top_up: number[]
+}
+
+export type LiveGameRow = {
+  id: string
+  date: string
+  venue: string
+  base_amount: number
+  tai_amount: number
+  first_dealer: number
+  seats: string[]
+  house_fee_mode: 'none' | 'per_jiang'
+  house_fee_amount: number | null
+  house_fee_times: number | null
+  allow_multi_win: boolean
+  status: LiveGame['status']
+  created_at: string
+  updated_at: string
+  live_game_hands: LiveHandRow[]
+}
+
+const four = <T,>(xs: T[]) => xs as [T, T, T, T]
+
+export function toLiveGame(row: LiveGameRow): LiveGame {
+  return {
+    id: row.id,
+    date: row.date,
+    venue: row.venue,
+    settings: {
+      baseAmount: row.base_amount,
+      taiAmount: row.tai_amount,
+      firstDealer: row.first_dealer,
+      houseFee:
+        row.house_fee_mode === 'per_jiang'
+          ? { mode: 'per_jiang', amount: row.house_fee_amount ?? 0, times: row.house_fee_times ?? 0 }
+          : { mode: 'none' },
+      allowMultiWin: row.allow_multi_win,
+    },
+    seats: four(row.seats),
+    status: row.status,
+    hands: [...row.live_game_hands]
+      .sort((a, b) => a.hand_no - b.hand_no)
+      .map((h) => ({
+        seats: four(h.seats),
+        result: h.result,
+        wins: h.winner_seats.map((seat, i) => ({ seat, tai: h.tais[i] })),
+        loserSeat: h.loser_seat ?? undefined,
+        topUp: four(h.top_up),
+      })),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+const LIVE_GAME_COLUMNS =
+  'id, date, venue, base_amount, tai_amount, first_dealer, seats, house_fee_mode, house_fee_amount, house_fee_times, allow_multi_win, status, created_at, updated_at, live_game_hands (hand_no, seats, result, winner_seats, tais, loser_seat, top_up)'
 
 const RECORD_COLUMNS =
   'id, date, venue, house_fee, house_fee_in_total, created_at, updated_at, record_players (id, position, name, score, rounds)'
@@ -200,6 +283,87 @@ export function createApi(client: SupabaseClient) {
 
     async forgetVenue(password: string, name: string): Promise<void> {
       await rpc('forget_venue', { p_password: password, p_name: name })
+    },
+
+    /** 進行中的逐把牌局，新開的在前 */
+    async fetchLiveGames(): Promise<LiveGame[]> {
+      try {
+        const { data, error } = await client
+          .from('live_games')
+          .select(LIVE_GAME_COLUMNS)
+          .eq('status', 'playing')
+          .order('created_at', { ascending: false })
+        if (error) throw error
+        return (data as LiveGameRow[]).map(toLiveGame)
+      } catch (e) {
+        throw toApiError(e)
+      }
+    },
+
+    /** 某筆紀錄是由哪場逐把牌局結算產生的；手動新增的紀錄回傳 null */
+    async fetchLiveGameByRecord(recordId: string): Promise<LiveGame | null> {
+      try {
+        const { data, error } = await client
+          .from('live_games')
+          .select(LIVE_GAME_COLUMNS)
+          .eq('record_id', recordId)
+        if (error) throw error
+        const rows = data as LiveGameRow[]
+        return rows.length > 0 ? toLiveGame(rows[0]) : null
+      } catch (e) {
+        throw toApiError(e)
+      }
+    },
+
+    /** 開一場逐把牌局，回傳牌局 id */
+    async startLiveGame(password: string, input: LiveGameInput): Promise<string> {
+      const { settings: s } = input
+      const fee = s.houseFee
+      const data = await rpc('start_live_game', {
+        p_password: password,
+        p_date: input.date,
+        p_venue: input.venue,
+        p_base_amount: s.baseAmount,
+        p_tai_amount: s.taiAmount,
+        p_first_dealer: s.firstDealer,
+        p_seats: input.seats,
+        p_house_fee_mode: fee.mode,
+        p_house_fee_amount: fee.mode === 'per_jiang' ? fee.amount : null,
+        p_house_fee_times: fee.mode === 'per_jiang' ? fee.times : null,
+        p_allow_multi_win: s.allowMultiWin,
+      })
+      return String(data.id)
+    },
+
+    /** 新增（handNo = 目前把數 + 1）或修改某一把，把號從 1 開始 */
+    async saveHand(password: string, gameId: string, handNo: number, hand: LiveHand): Promise<void> {
+      await rpc('save_hand', {
+        p_password: password,
+        p_game_id: gameId,
+        p_hand_no: handNo,
+        p_seats: hand.seats,
+        p_result: hand.result,
+        p_winner_seats: hand.wins.map((w) => w.seat),
+        p_tais: hand.wins.map((w) => w.tai),
+        p_loser_seat: hand.loserSeat ?? null,
+        p_top_up: hand.topUp,
+      })
+    },
+
+    /** 刪除某一把，後面的把號往前補 */
+    async deleteHand(password: string, gameId: string, handNo: number): Promise<void> {
+      await rpc('delete_hand', { p_password: password, p_game_id: gameId, p_hand_no: handNo })
+    },
+
+    /** 結束牌局：依重播結果產生一筆紀錄，回傳紀錄 id */
+    async finishLiveGame(password: string, gameId: string, input: FinishInput): Promise<string> {
+      const data = await rpc('finish_live_game', {
+        p_password: password,
+        p_game_id: gameId,
+        p_house_fee: input.houseFee,
+        p_rounds: input.rounds,
+      })
+      return String(data.recordId)
     },
   }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { GameRecord, GameRecordInput, KnownPlayer, Venue } from './types'
+import type { GameRecord, GameRecordInput, KnownPlayer, LiveGame, LiveGameInput, Venue } from './types'
 import { api } from './lib/supabase'
 import { isPasswordError, toApiError, type Api } from './lib/api'
 import { clearEditPassword, loadEditPassword, saveEditPassword } from './lib/editPassword'
@@ -12,10 +12,17 @@ import { UnlockPage } from './pages/UnlockPage'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { OverviewPage } from './pages/OverviewPage'
 import { PlayerPage } from './pages/PlayerPage'
+import { LiveSetupForm } from './components/LiveSetupForm'
+import { LivePage } from './pages/LivePage'
+import { savePendingSeats } from './lib/handDraft'
+import type { FinishInput } from './lib/liveResult'
+import { formatDate } from './lib/format'
 
 type View =
   | { name: 'overview' }
   | { name: 'new' }
+  | { name: 'live-setup' }
+  | { name: 'live'; id: string }
   | { name: 'history' }
   | { name: 'roster' }
   | { name: 'unlock' }
@@ -52,6 +59,8 @@ const READ_ONLY_TABS: { tab: Tab; label: string }[] = [
 const TITLES: Record<View['name'], string> = {
   overview: '總覽',
   new: '新增紀錄',
+  'live-setup': '開新牌局',
+  live: '牌局進行中',
   history: '歷史紀錄',
   roster: '牌咖與場地',
   unlock: '解鎖編輯',
@@ -61,12 +70,12 @@ const TITLES: Record<View['name'], string> = {
 }
 
 /** 需要解鎖才能進入的頁面 */
-const EDIT_ONLY = new Set<View['name']>(['new', 'edit'])
+const EDIT_ONLY = new Set<View['name']>(['new', 'edit', 'live-setup'])
 
 /** 底部導覽亮哪一個：看這一串頁面是從哪個分頁開始的 */
 function activeTab(root: View): Tab {
   if (root.name === 'detail' || root.name === 'edit') return 'history'
-  if (root.name === 'player') return 'overview'
+  if (root.name === 'player' || root.name === 'live-setup' || root.name === 'live') return 'overview'
   return root.name
 }
 
@@ -74,12 +83,55 @@ function activeTab(root: View): Tab {
 function fallbackBack(view: View): View | undefined {
   if (view.name === 'detail') return { name: 'history' }
   if (view.name === 'edit') return { name: 'detail', id: view.id }
-  if (view.name === 'player') return { name: 'overview' }
+  if (view.name === 'player' || view.name === 'live-setup' || view.name === 'live') {
+    return { name: 'overview' }
+  }
   return undefined
 }
 
 function Centered({ children }: { children: ReactNode }) {
   return <div className="py-20 text-center text-slate-400">{children}</div>
+}
+
+/** 總覽上方：進行中的逐把牌局（大家都看得到），解鎖後可開新牌局 */
+function LiveEntry({
+  games,
+  canEdit,
+  onOpen,
+  onStart,
+}: {
+  games: LiveGame[]
+  canEdit: boolean
+  onOpen: (id: string) => void
+  onStart: () => void
+}) {
+  if (games.length === 0 && !canEdit) return null
+  return (
+    <section aria-label="逐把計台" className="mb-5 space-y-2">
+      {games.map((g) => (
+        <button
+          key={g.id}
+          type="button"
+          onClick={() => onOpen(g.id)}
+          className="block w-full rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-left text-amber-100 active:bg-amber-500/20"
+        >
+          <span className="block text-xs text-amber-300">牌局進行中</span>
+          <span className="block text-sm">
+            {formatDate(g.date)}・{g.venue}・已記 {g.hands.length} 把 ›
+          </span>
+        </button>
+      ))}
+      {canEdit && (
+        <button
+          type="button"
+          onClick={onStart}
+          className="h-10 w-full rounded-xl border border-dashed border-slate-700 text-sm text-slate-400 active:bg-slate-900"
+        >
+          ＋ 逐把計台（開新牌局）
+        </button>
+      )}
+    </section>
+  )
 }
 
 export default function App() {
@@ -105,6 +157,7 @@ function ConnectedApp({ api }: { api: Api }) {
   const [records, setRecords] = useState<GameRecord[]>([])
   const [knownPlayers, setKnownPlayers] = useState<KnownPlayer[]>([])
   const [venues, setVenues] = useState<Venue[]>([])
+  const [liveGames, setLiveGames] = useState<LiveGame[]>([])
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -114,8 +167,13 @@ function ConnectedApp({ api }: { api: Api }) {
 
   const canEdit = password !== null
 
+  /** 紀錄明細的逐把明細：讀產生這筆紀錄的牌局 */
+  const loadLiveGame = useCallback((recordId: string) => api.fetchLiveGameByRecord(recordId), [api])
+
   const refresh = useCallback(async () => {
     try {
+      // 逐把牌局另外抓：讀不到也不影響原本的紀錄功能
+      const live = api.fetchLiveGames().then(setLiveGames, () => undefined)
       const [r, k, v] = await Promise.all([
         api.fetchRecords(),
         api.fetchKnownPlayers(),
@@ -126,6 +184,8 @@ function ConnectedApp({ api }: { api: Api }) {
       setVenues(v)
       setStatus('ready')
       loadedOnce.current = true
+      // 畫面先出來；存檔後的重新載入仍等牌局讀完，才看得到剛記的一把
+      await live
     } catch (e) {
       if (loadedOnce.current) setError(toApiError(e).message)
       else setStatus('error')
@@ -221,6 +281,23 @@ function ConnectedApp({ api }: { api: Api }) {
     }
   }
 
+  const handleStartLive = async (input: LiveGameInput) => {
+    let id = ''
+    if (await runWrite(async (pw) => void (id = await api.startLiveGame(pw, input)))) {
+      // 返回時回總覽，不回開局畫面
+      navigate([{ name: 'overview' }, { name: 'live', id }])
+    }
+  }
+
+  const handleFinishLive = async (gameId: string, input: FinishInput) => {
+    let id = ''
+    if (await runWrite(async (pw) => void (id = await api.finishLiveGame(pw, gameId, input)))) {
+      savePendingSeats(gameId, null)
+      // 結束後看產生的紀錄，返回到歷史紀錄
+      navigate([{ name: 'history' }, { name: 'detail', id }])
+    }
+  }
+
   const handleUpdate = async (id: string, input: GameRecordInput) => {
     if (await runWrite((pw) => api.saveRecord(pw, id, input).then(() => undefined))) pop()
   }
@@ -277,14 +354,48 @@ function ConnectedApp({ api }: { api: Api }) {
           />
         )
         break
+      case 'live-setup':
+        content = (
+          <LiveSetupForm
+            knownPlayers={knownPlayers}
+            venues={venues}
+            busy={busy}
+            onSubmit={(input) => void handleStartLive(input)}
+          />
+        )
+        break
+      case 'live': {
+        const game = liveGames.find((g) => g.id === shown.id)
+        content = game ? (
+          <LivePage
+            key={game.id}
+            game={game}
+            canEdit={canEdit}
+            busy={busy}
+            knownPlayers={knownPlayers}
+            onSaveHand={(handNo, hand) => runWrite((pw) => api.saveHand(pw, game.id, handNo, hand))}
+            onDeleteHand={(handNo) => runWrite((pw) => api.deleteHand(pw, game.id, handNo))}
+            onFinish={(input) => void handleFinishLive(game.id, input)}
+          />
+        ) :<Centered>找不到這場牌局，可能已經結束或被放棄</Centered>
+        break
+      }
       case 'overview':
         content = (
-          <OverviewPage
-            records={records}
-            players={knownPlayers}
-            venues={venues}
-            onOpenPlayer={(player) => push({ name: 'player', player })}
-          />
+          <>
+            <LiveEntry
+              games={liveGames}
+              canEdit={canEdit}
+              onOpen={(id) => push({ name: 'live', id })}
+              onStart={() => push({ name: 'live-setup' })}
+            />
+            <OverviewPage
+              records={records}
+              players={knownPlayers}
+              venues={venues}
+              onOpenPlayer={(player) => push({ name: 'player', player })}
+            />
+          </>
         )
         break
       case 'player':
@@ -340,6 +451,7 @@ function ConnectedApp({ api }: { api: Api }) {
             busy={busy}
             onEdit={() => push({ name: 'edit', id: current.id })}
             onDelete={() => void handleDelete(current.id)}
+            loadLiveGame={loadLiveGame}
           />
         ) : (
           <Centered>找不到這筆紀錄</Centered>

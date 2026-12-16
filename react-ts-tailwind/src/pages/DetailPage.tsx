@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import type { GameRecord } from '../types'
+import type { GameRecord, LiveGame } from '../types'
 import { formatDate, formatDateTime } from '../lib/format'
 import { rankPlayers } from '../lib/ranking'
 import { RankedList } from '../components/RankedList'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { ShareButtons } from '../components/ShareButtons'
+import { LiveRecordSection } from '../components/LiveRecordSection'
 
 type DetailPageProps = {
   record: GameRecord
@@ -13,9 +14,11 @@ type DetailPageProps = {
   busy: boolean
   onEdit: () => void
   onDelete: () => void
+  /** 讀這筆紀錄的逐把明細（逐把計台結算產生的才有） */
+  loadLiveGame: (recordId: string) => Promise<LiveGame | null>
 }
 
-export function DetailPage({ record, canEdit, busy, onEdit, onDelete }: DetailPageProps) {
+export function DetailPage({ record, canEdit, busy, onEdit, onDelete, loadLiveGame }: DetailPageProps) {
   const [confirming, setConfirming] = useState(false)
   const ranked = rankPlayers(record.players)
   /** 總將數為所有玩家中最高的將數 */
@@ -55,6 +58,8 @@ export function DetailPage({ record, canEdit, busy, onEdit, onDelete }: DetailPa
           </dd>
         </div>
       </dl>
+
+      <LiveRecordSection record={record} loadLiveGame={loadLiveGame} />
 
       <ShareButtons record={record} />
 

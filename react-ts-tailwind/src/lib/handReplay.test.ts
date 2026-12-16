@@ -249,6 +249,43 @@ describe('東錢', () => {
   })
 })
 
+describe('詐胡', () => {
+  const falseWin = (seat: number, tai: number, extra: Partial<LiveHand> = {}): LiveHand => ({
+    seats: SEATS,
+    result: 'false_win',
+    wins: [{ seat, tai }],
+    topUp: noTopUp,
+    ...extra,
+  })
+
+  it('詐胡者賠三家，每家 底 ＋ 台數 × 每台，莊家不加莊台', () => {
+    expect(lastAmounts(settings, [falseWin(2, 3)])).toEqual([160, 160, -480, 160])
+  })
+
+  it('比照流局：莊家連莊，不換局數', () => {
+    expect(replayOk(settings, [falseWin(1, 0)]).next).toMatchObject({ dealerSeat: 0, streak: 1, position: 0 })
+  })
+
+  it('不抽東，但可以補東', () => {
+    const result = replayOk(withFee(100, 3), [falseWin(1, 0, { topUp: [0, 100, 0, 0] })])
+    expect(result.houseFeeTotal).toBe(100)
+    expect(result.next.houseFeeCount).toBe(1)
+    expect(result.hands[0].amounts).toEqual([100, -400, 100, 100])
+  })
+
+  it('莊家詐胡沒有莊台下限；只能一位、不能有放槍者', () => {
+    expect(replayOk(settings, [draw(), falseWin(0, 0)]).ok).toBe(true)
+    expect(replayHands(settings, [{ ...falseWin(0, 0), wins: [] }])).toMatchObject({
+      ok: false,
+      message: '第 1 把：詐胡只能有一位詐胡者',
+    })
+    expect(replayHands(settings, [falseWin(0, 0, { loserSeat: 1 })])).toMatchObject({
+      ok: false,
+      message: '第 1 把：詐胡不能有放槍者',
+    })
+  })
+})
+
 describe('換人與重播', () => {
   it('換人後依人名彙總，整場可超過 4 人', () => {
     const result = replayOk(settings, [

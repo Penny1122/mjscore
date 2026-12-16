@@ -209,12 +209,14 @@
 - [x] 17.1 重播計算 `src/lib/handReplay.ts`（移植自 JueSuan 的 `scoreRound`／`applyRound`／`windRound`）：換莊、連莊（連 N 拉 N）、風圈、將數、金額（閒家自摸時莊家多付莊台）、一炮多響、東錢（自摸抽東、補東、本將收滿 N 次）與單元測試
 - [x] 17.2 migration `0005_live_games.sql`：`live_games`（含預留的 `group_id`，先不加外鍵）、`live_game_hands`、RLS、RPC（`start_live_game`、`save_hand`、`delete_hand`、`finish_live_game`、`abandon_live_game`）
 - [x] 17.3 migration 在 PGlite 模擬環境驗證，並和 `handReplay.ts` 用同一組案例比對金額：`supabase/tests/liveGames.test.ts`（`pnpm test:db`），20 個固定案例＋修改／刪除＋60 場隨機牌局（新增、修改、刪除、結算），每一步比對每人輸贏、預填將數、東錢、下一把狀態與錯誤訊息；故意改錯莊家加成時會失敗
-- [ ] 17.4 在 Supabase SQL Editor 執行 `0005_live_games.sql`
-- [ ] 17.5 開局畫面：日期、場地、底、每台、四座位、起莊、東錢方式、一炮多響
-- [ ] 17.6 進行中畫面：風圈／將／莊家連莊、累計輸贏、本將東錢 k / N、記一把（含補東）、逐把列表可修改刪除、換人
-- [ ] 17.7 結算畫面：總輸贏、預填將數、東錢，產生紀錄
-- [ ] 17.8 總覽顯示「牌局進行中」卡片；新增紀錄頁可切換「只記結果／逐把計台」
-- [ ] 17.9 紀錄明細顯示逐把明細
+- [x] 17.4 在 Supabase SQL Editor 執行 `0005_live_games.sql`
+- [x] 17.5 開局畫面：日期、場地、底、每台、四座位、起莊、東錢方式、一炮多響
+- [x] 17.6 進行中畫面：風圈／將／莊家連莊、累計輸贏、本將東錢 k / N、記一把（含補東）、逐把列表可修改刪除、換人
+- [x] 17.6a 計算分數對話框（仿麻將計分王：點人開啟、雙響、胡牌／自摸／詐胡、台數 －／＋、算式與每人金額）；加入詐胡（賠三家）與 migration `0006_live_false_win.sql`
+- [x] 17.6b 在 Supabase SQL Editor 執行 `0006_live_false_win.sql`
+- [x] 17.7 結算畫面：本場結果（成績統計、誰付誰）、結束牌局（總輸贏、預填將數、東錢），產生紀錄
+- [x] 17.8 總覽顯示「牌局進行中」卡片與「開新牌局」入口；新增紀錄頁維持原本的只記結果
+- [x] 17.9 紀錄明細顯示逐把明細（逐把、成績統計、結算；紀錄事後改過會提示）
 - [ ] 17.10 瀏覽器測試（假的 Supabase）
 
 ## 之後再做
