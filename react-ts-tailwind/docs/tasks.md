@@ -226,8 +226,9 @@
 設計見 [groups-design.md](groups-design.md)。
 
 - [x] 18.1 Google 登入設定（要你操作）：Google Cloud OAuth 用戶端、Supabase 開啟 Google、允許的網址；本機「名單」頁最下方的登入測試（只在開發時顯示）登入成功
-- [ ] 18.2 migration：`groups`、`group_members`、`group_invites`；現有資料表加 `group_id`、`created_by`；搬進「樹兔姆聯盟」並產生第一個管理員邀請（舊畫面照常可用）
-- [ ] 18.3 RLS 改成成員或看板字串才能讀；新的寫入 RPC 依角色與記錄者檢查；PGlite 測試
+- [x] 18.2 migration `0007_groups.sql`：`groups`、`group_members`、`group_invites`（開 RLS、先不開放讀寫）；`records`、`known_players`、`venues`、`live_games` 加 `group_id`（暫時預設樹兔姆聯盟，舊 RPC 照常）、`records`、`live_games` 加 `created_by`；產生 30 天管理員邀請。PGlite 測試 `supabase/tests/groups.test.ts`（測試共用的模擬資料庫移到 `supabase/tests/db.ts`）
+- [x] 18.2a 在 Supabase SQL Editor 執行 `0007_groups.sql`（紀錄 80 筆含已刪除、牌咖 57、場地 3、逐把牌局 1），管理員邀請已產生（30 天）
+- [ ] 18.3 RLS 改成成員或看板字串才能讀；新的寫入 RPC 依角色與記錄者檢查；PGlite 測試；`known_players`、`venues` 主鍵改成 `(group_id, name)`、拿掉 `group_id` 預設值
 - [ ] 18.4 前端登入、牌群切換、建立牌群、網址路徑（`/g/`、`/s/`、`/join/`）
 - [ ] 18.5 成員頁：邀請（選角色）、改角色、移除、退出；牌群設定（名稱、看板連結）
 - [ ] 18.6 依角色與記錄者顯示或隱藏編輯、刪除、記帳按鈕；紀錄明細顯示記錄者

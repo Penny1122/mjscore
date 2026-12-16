@@ -3,34 +3,16 @@
 // 結果（每人總輸贏、預填將數、東錢、下一把狀態）與錯誤訊息都要完全一樣。
 // 執行：pnpm test:db
 
-import { PGlite } from '@electric-sql/pglite'
-import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import type { PGlite } from '@electric-sql/pglite'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { replayHands } from '../../src/lib/handReplay'
 import type { LiveGameSettings, LiveHand } from '../../src/types'
-
-const PASSWORD = 'test-password-123'
-const MIGRATIONS = join(import.meta.dirname, '..', 'migrations')
+import { createDb, PASSWORD } from './db'
 
 let db: PGlite
 
 beforeAll(async () => {
-  db = new PGlite({ extensions: { pgcrypto } })
-  // 模擬 Supabase：anon／authenticated 角色，public 資料表預設對它們開放（migration 再自行收回）
-  await db.exec(`
-    create role anon; create role authenticated; create schema extensions;
-    grant usage on schema public to anon, authenticated;
-    alter default privileges in schema public grant all on tables to anon, authenticated;
-  `)
-  for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort()) {
-    await db.exec(readFileSync(join(MIGRATIONS, file), 'utf8'))
-  }
-  await db.query(
-    `insert into private.settings (password_hash) values (extensions.crypt($1, extensions.gen_salt('bf', 4)))`,
-    [PASSWORD],
-  )
+  db = await createDb()
 }, 60_000)
 
 // ---------- 資料庫操作 ----------

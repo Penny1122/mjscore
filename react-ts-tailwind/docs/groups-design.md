@@ -185,11 +185,17 @@ create table public.group_invites (
 
 ### 現有資料怎麼搬
 
-一支 migration 做完：
+分兩步，dev 和正式站連同一個資料庫，每一步跑完舊畫面都要照常能用。
+
+**第一步 `0007_groups.sql`（只加表與欄位）**：
 
 1. 建 `groups`，新增「樹兔姆聯盟」，並產生看板字串。
 2. 把現有的 `records`、`known_players`、`venues`、`live_games` 都填上這個牌群的 id，再改成 `not null`。
 3. 產生一個**管理員邀請連結**（30 天有效），網址印在 migration 的輸出裡。你登入後打開它，就成為樹兔姆聯盟的第一位管理員，再邀請其他人。
+4. 舊的 RPC 不帶 `group_id`，所以四張表的 `group_id` 暫時預設為樹兔姆聯盟。
+5. `known_players`、`venues` 的主鍵先維持 `name`（舊 RPC 用 `on conflict (name)`）。三張新表開 RLS，但先不開放任何讀寫。
+
+**第二步（18.3）**：換成依登入與角色檢查的新 RPC、改 RLS，`known_players`、`venues` 主鍵改成 `(group_id, name)`，拿掉 `group_id` 預設值。
 
 搬完之前和之後，紀錄內容都不變；總覽、稱號、個人頁的算法也不變，只是改成只算目前牌群的資料。
 
