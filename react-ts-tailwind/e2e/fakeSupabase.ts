@@ -1,4 +1,4 @@
-import type { BrowserContext, Route } from '@playwright/test'
+import type { BrowserContext, Route, WebSocketRoute } from '@playwright/test'
 import { toLiveGame } from '../src/lib/api'
 import { replayHands } from '../src/lib/handReplay'
 
@@ -6,6 +6,9 @@ import { replayHands } from '../src/lib/handReplay'
 export const FAKE_URL = 'https://fake.supabase.test'
 /** supabase-js 存登入狀態的 localStorage key：sb-<網址第一段>-auth-token */
 export const AUTH_STORAGE_KEY = 'sb-fake-auth-token'
+
+/** 會改到 live_games 的 RPC */
+const LIVE_RPCS = new Set(['start_live_game', 'save_hand', 'delete_hand', 'finish_live_game', 'abandon_live_game'])
 
 /** 預設的牌群與帳號 */
 export const GROUP_ID = 'g1'
@@ -142,8 +145,70 @@ export class FakeSupabase {
   signInProviders: string[] = []
   private seq = 0
 
+  /** 假的 Realtime：已加入的 postgres_changes 訂閱 */
+  private realtimeSubs: { ws: WebSocketRoute; topic: string; id: number; table: string; filter?: string }[] = []
+
   async attach(context: BrowserContext) {
     await context.route(`${FAKE_URL}/**`, (route) => this.handle(route))
+    await context.routeWebSocket(/\/realtime\/v1\/websocket/, (ws) => this.handleRealtime(ws))
+  }
+
+  /** Realtime（Phoenix 協定 vsn 2.0.0，訊息是 [join_ref, ref, topic, event, payload]） */
+  private handleRealtime(ws: WebSocketRoute) {
+    const reply = (joinRef: string | null, ref: string | null, topic: string, response: unknown) =>
+      ws.send(JSON.stringify([joinRef, ref, topic, 'phx_reply', { status: 'ok', response }]))
+    ws.onMessage((raw) => {
+      if (typeof raw !== 'string') return
+      const [joinRef, ref, topic, event, payload] = JSON.parse(raw) as [string | null, string | null, string, string, Record<string, unknown>]
+      if (event === 'phx_join') {
+        const wanted = ((payload.config as { postgres_changes?: { event: string; schema: string; table: string; filter?: string }[] })
+          ?.postgres_changes ?? [])
+        const bindings = wanted.map((b) => ({ ...b, id: ++this.seq }))
+        for (const b of bindings) this.realtimeSubs.push({ ws, topic, id: b.id, table: b.table, filter: b.filter })
+        reply(joinRef, ref, topic, { postgres_changes: bindings })
+      } else if (event === 'phx_leave') {
+        this.realtimeSubs = this.realtimeSubs.filter((s) => !(s.ws === ws && s.topic === topic))
+        reply(joinRef, ref, topic, {})
+      } else if (event !== 'access_token') {
+        reply(joinRef, ref, topic, {})
+      }
+    })
+    ws.onClose(() => {
+      this.realtimeSubs = this.realtimeSubs.filter((s) => s.ws !== ws)
+    })
+  }
+
+  /** 正在訂閱這個牌群逐把牌局的連線數 */
+  liveWatchers(groupId = GROUP_ID) {
+    return this.realtimeSubs.filter((s) => s.table === 'live_games' && s.filter === `group_id=eq.${groupId}`).length
+  }
+
+  /** 模擬別人改了牌局：通知訂閱這個牌群的瀏覽器 */
+  notifyLiveGames(groupId = GROUP_ID) {
+    for (const s of this.realtimeSubs) {
+      if (s.table !== 'live_games' || s.filter !== `group_id=eq.${groupId}`) continue
+      s.ws.send(
+        JSON.stringify([
+          null,
+          null,
+          s.topic,
+          'postgres_changes',
+          {
+            ids: [s.id],
+            data: {
+              schema: 'public',
+              table: 'live_games',
+              commit_timestamp: this.now(),
+              type: 'UPDATE',
+              columns: [],
+              record: {},
+              old_record: {},
+              errors: null,
+            },
+          },
+        ]),
+      )
+    }
   }
 
   /** 讓瀏覽器一打開就是這個帳號登入的狀態（supabase-js 從 localStorage 讀 session） */
@@ -351,7 +416,14 @@ export class FakeSupabase {
     if (req.method() === 'POST' && rpc) {
       this.rpcCalls.push(rpc[1])
       try {
-        return json(this.rpc(c, rpc[1], (req.postDataJSON() ?? {}) as Args))
+        const args = (req.postDataJSON() ?? {}) as Args
+        const result = this.rpc(c, rpc[1], args)
+        // 跟正式資料庫一樣：逐把牌局有變就透過 Realtime 通知（live_games 在 supabase_realtime publication）
+        if (LIVE_RPCS.has(rpc[1])) {
+          const game = this.liveGames.find((g) => g.id === args.p_game_id)
+          this.notifyLiveGames((args.p_group_id as string | undefined) ?? game?.group_id ?? GROUP_ID)
+        }
+        return json(result)
       } catch (e) {
         // 與 PostgREST 對 raise exception 的回應相同
         return json({ code: 'P0001', message: (e as Error).message, details: null, hint: null }, 400)

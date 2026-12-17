@@ -240,6 +240,49 @@ async function scoreFor(page: Page, name: string) {
 const method = (d: ReturnType<typeof dialog>, name: '胡牌' | '自摸' | '詐胡') =>
   d.getByRole('radiogroup', { name: '胡牌方式' }).getByRole('radio', { name }).click()
 
+test.describe('逐把計台：即時同步', () => {
+  test.beforeEach(({ fake }) => seedGame(fake))
+
+  test('另一支手機記一把、刪一把，牌局畫面不用重新整理就更新', async ({ page, fake }) => {
+    await openSeededGame(page)
+    await expect.poll(() => fake.liveWatchers()).toBeGreaterThan(0)
+
+    const other = await page.context().newPage()
+    await other.goto('/')
+    await openPlayingGame(other)
+    await expect(other.getByRole('heading', { name: '牌局進行中' })).toBeVisible()
+    const d = await scoreFor(other, '小美')
+    await method(d, '自摸')
+    await d.getByLabel('小美的台數', { exact: true }).fill('2')
+    await d.getByRole('button', { name: '確定' }).click()
+    await expect(d).toHaveCount(0)
+
+    // 原本那支手機自動更新
+    await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東二')
+    await expect(seatCard(page, '小美')).toContainText('+340')
+    await expect(page.getByLabel('牌局狀態')).toContainText('莊：小美')
+
+    // 刪掉這一把，也會同步
+    await liveTab(other, '逐把紀錄')
+    await other.getByRole('button', { name: '第 1 把：小美 2 台 自摸' }).click()
+    await dialog(other, '修改第 1 把').getByRole('button', { name: '刪除' }).click()
+    await other.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click()
+    await expect(page.getByTestId('live-position')).toHaveText('第 1 將 東起')
+    await other.close()
+  })
+
+  test('看板連結沒登入不訂閱', async ({ browser, fake }) => {
+    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+    await fake.attach(ctx)
+    const viewer = await ctx.newPage()
+    await viewer.goto(`/s/${SHARE_TOKEN}`)
+    await expect(viewer.getByRole('heading', { name: '總覽' })).toBeVisible()
+    await viewer.waitForTimeout(500)
+    expect(fake.liveWatchers()).toBe(0)
+    await ctx.close()
+  })
+})
+
 test.describe('逐把計台：記一把', () => {
   test.beforeEach(({ fake }) => seedGame(fake))
 

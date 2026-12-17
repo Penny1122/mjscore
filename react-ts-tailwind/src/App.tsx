@@ -628,6 +628,21 @@ function GroupApp({ api, group, role, account, initialRecord, askLink }: GroupAp
     )
   }, [api, groupId])
 
+  // 別人開局、記一把：Realtime 通知牌局有變就重新抓（看板連結沒登入收不到，仍是切回畫面時重新讀）
+  useEffect(() => {
+    if (!role) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = api.watchLiveGames(groupId, () => {
+      // 一次動作可能連續通知好幾次，合併成一次重新抓
+      clearTimeout(timer)
+      timer = setTimeout(refreshLive, 300)
+    })
+    return () => {
+      clearTimeout(timer)
+      stop()
+    }
+  }, [api, groupId, role, refreshLive])
+
   /**
    * 寫入。預設寫完等全部資料重新載入；記一把／刪一把只動到逐把牌局，
    * 傳 onlyLive：寫完就結束，牌局在背景重新抓，不用等紀錄、名單那些；

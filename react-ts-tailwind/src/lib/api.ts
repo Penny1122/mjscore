@@ -378,6 +378,27 @@ export function createApi(client: SupabaseClient) {
       }
     },
 
+    /**
+     * 訂閱牌群的逐把牌局變更（Supabase Realtime）：開局、記一把、刪一把、結束、放棄都會通知。
+     * 斷線重連後也通知一次，補上斷線時漏掉的變更。回傳取消訂閱。
+     */
+    watchLiveGames(groupId: string, onChange: () => void): () => void {
+      let subscribedOnce = false
+      const channel = client
+        .channel(`live-games:${groupId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'live_games', filter: `group_id=eq.${groupId}` },
+          () => onChange(),
+        )
+        .subscribe((status) => {
+          if (status !== 'SUBSCRIBED') return
+          if (subscribedOnce) onChange()
+          subscribedOnce = true
+        })
+      return () => void client.removeChannel(channel)
+    },
+
     /** 某筆紀錄是由哪場逐把牌局結算產生的；手動新增的紀錄回傳 null */
     async fetchLiveGameByRecord(recordId: string): Promise<LiveGame | null> {
       try {

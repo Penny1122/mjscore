@@ -253,6 +253,7 @@
   - 資料庫：`0012_player_avatars.sql`（known_players.avatar、set_player_avatar；名單沒有這個名字時順便新增；合併時保留頭像）。正式站已執行 0012（2026-12-18 上線）
   - 權限：管理員、一般成員可以改任何牌咖；唯讀成員只能改連結到自己的牌咖
   - 圖由 `scripts/make-avatars.py` 產生，清單在 `src/lib/avatars.ts`
+- [x] 19.6 逐把牌局即時同步：migration `0013_live_realtime.sql` 把 `live_games` 加進 Supabase Realtime；登入的成員停在牌群裡時，別人開局、記一把、刪一把、結束，畫面自動重新抓（約 0.3 秒合併一次）。看板連結沒登入收不到，仍是切回畫面時重新讀。免費方案每月 200 萬則訊息、同時 200 連線，一場約幾百則。正式站已執行 0013（2026-12-17）
 
 ## 之後再做
 
