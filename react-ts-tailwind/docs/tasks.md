@@ -242,6 +242,11 @@
 ## 19. 介面
 
 - [x] 19.1 新增底色主題：計分王（淺灰底、深綠頁首）、奶茶（淺）、牌桌綠（深）、紅金（深）；登入時主題存到帳號（Supabase user_metadata.theme，不用 migration），換裝置登入會套用，帳號沒存時把這台的存上去；沒登入只記在這台
+- [ ] 19.2 LINE 登入：登入頁、加入牌群頁、看板連結的登入多一顆「用 LINE 登入」（Supabase 自訂供應商 `custom:line`）；Vercel 設 `VITE_LINE_LOGIN=1` 才顯示，要等 LINE Developers 與 Supabase 設好。用 Google 和 LINE 登入是兩個不同帳號（email 相同且都驗證過才會合併）
+  - 設定（2026-12-17 在正式站試成功）：LINE Developers 的 LINE Login channel，Callback URL 是 `https://<project>.supabase.co/auth/v1/callback`；Supabase 自訂供應商要**一開始就選 Manual configuration (OAuth2)**（建好後不能改類型），Issuer URL 留空，Authorization `https://access.line.me/oauth2/v2.1/authorize`、Token `https://api.line.me/oauth2/v2.1/token`、Userinfo `https://api.line.me/oauth2/v2.1/userinfo`，Scopes `openid,profile`（逗號分隔），打開 Allow users without email
+  - 不能用 Auto-discovery (OIDC)：LINE 網頁登入的 ID token 是 HS256，Supabase 只收 ES256，會出現 `unexpected signature algorithm "HS256"`
+  - LINE 登入的帳號 user_metadata 只有 name、picture（沒申請 email 權限就沒有 email）；成員清單的頭像只讀 avatar_url，LINE 帳號先顯示名字第一個字
+- [x] 19.3 在 LINE 內建瀏覽器按 Google 登入：改用手機瀏覽器開同一頁（網址加 `openExternalBrowser=1`，打開後自動拿掉），因為 Google 不允許在 App 內建瀏覽器登入
 
 ## 之後再做
 

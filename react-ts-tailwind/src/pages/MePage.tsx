@@ -29,7 +29,9 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 const cardClass = 'rounded-2xl border border-slate-800 bg-slate-900 p-4'
 
 const userName = (user: User) =>
-  (user.user_metadata?.full_name as string | undefined) ?? user.email?.split('@')[0] ?? '我'
+  (user.user_metadata?.full_name as string | undefined) ??
+  (user.user_metadata?.name as string | undefined) ??
+  user.email?.split('@')[0] ?? '我'
 
 /** 日曆格的底色：贏綠、輸紅、打平灰 */
 const cellTone = (total: number) =>

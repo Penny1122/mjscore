@@ -4,10 +4,13 @@ import { ROLE_LABELS } from '../lib/roles'
 import { Sheet } from './SeatDialogs'
 
 const userName = (user: User) =>
-  (user.user_metadata?.full_name as string | undefined) ?? user.email?.split('@')[0] ?? '我'
+  (user.user_metadata?.full_name as string | undefined) ??
+  (user.user_metadata?.name as string | undefined) ??
+  user.email?.split('@')[0] ?? '我'
 
 export function Avatar({ user, size = 'size-8' }: { user: User; size?: string }) {
-  const url = user.user_metadata?.avatar_url as string | undefined
+  // Google 給 avatar_url；LINE（OIDC）給 picture
+  const url = (user.user_metadata?.avatar_url ?? user.user_metadata?.picture) as string | undefined
   return url ? (
     <img src={url} alt="" referrerPolicy="no-referrer" className={`${size} rounded-full`} />
   ) : (

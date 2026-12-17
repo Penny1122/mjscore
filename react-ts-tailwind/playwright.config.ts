@@ -19,6 +19,8 @@ export default defineConfig({
     env: {
       VITE_SUPABASE_URL: FAKE_URL,
       VITE_SUPABASE_ANON_KEY: 'test-key',
+      // 測試時顯示 LINE 登入按鈕
+      VITE_LINE_LOGIN: '1',
     },
   },
 })

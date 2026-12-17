@@ -409,6 +409,57 @@ test.describe('底色同步到帳號', () => {
   })
 })
 
+test.describe('LINE 登入與 LINE 內建瀏覽器', () => {
+  test.use({ signedInAs: null })
+
+  test('用 LINE 登入：走 custom:line 供應商，登入後進牌群', async ({ page, fake }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: '用 LINE 登入' }).click()
+    await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+    expect(fake.signInProviders).toEqual(['custom:line'])
+  })
+
+  test('看板連結右上角的登入：開出 LINE 與 Google 兩個選擇', async ({ page, fake }) => {
+    await page.goto(`/s/${SHARE_TOKEN}`)
+    await page.getByRole('button', { name: '登入', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '登入' })
+    await expect(dialog.getByRole('button', { name: '用 LINE 登入' })).toBeVisible()
+    await dialog.getByRole('button', { name: '用 Google 登入' }).click()
+    await expect(page.getByRole('button', { name: '帳號與牌群' })).toBeVisible()
+    expect(fake.signInProviders).toEqual(['google'])
+  })
+
+  test.describe('在 LINE 裡打開', () => {
+    test.use({
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36 Line/14.2.1/IAB',
+    })
+
+    test('按 Google 登入改用外部瀏覽器開同一頁（網址加 openExternalBrowser=1），不會去 Google', async ({ page, fake }) => {
+      const token = fake.addInvite('member')
+      await page.goto(`/join/${token}`)
+      await expect(page.getByTestId('line-browser-hint')).toBeVisible()
+      await page.getByRole('button', { name: '用 Google 登入後加入' }).click()
+      await page.waitForURL(/openExternalBrowser=1/)
+      expect(new URL(page.url()).pathname).toBe(`/join/${token}`)
+      expect(fake.signInProviders).toEqual([])
+    })
+  })
+
+  test('登入失敗被導回來：顯示原因，網址上的錯誤參數拿掉', async ({ page }) => {
+    await page.goto('/?error=server_error&error_description=Error+getting+user+profile#error=server_error&error_description=Error+getting+user+profile')
+    await expect(page.getByRole('alert')).toContainText('登入失敗：Error getting user profile')
+    expect(page.url()).toBe('http://localhost:5199/')
+  })
+
+  test('外部瀏覽器打開後，網址上的 openExternalBrowser 會拿掉', async ({ page }) => {
+    await page.goto(`/s/${SHARE_TOKEN}?openExternalBrowser=1`)
+    await expect(page.getByTestId('group-name')).toHaveText(GROUP_NAME)
+    expect(page.url()).not.toContain('openExternalBrowser')
+    await expect(page.getByTestId('line-browser-hint')).toHaveCount(0)
+  })
+})
+
 test.describe('紀錄', () => {
   test.beforeEach(async ({ page, fake }) => {
     void fake

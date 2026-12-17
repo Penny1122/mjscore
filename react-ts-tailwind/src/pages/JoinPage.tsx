@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { toApiError, type Api, type InviteInfo } from '../lib/api'
 import { ROLE_LABELS } from '../lib/roles'
-import { GoogleButton } from '../components/GoogleButton'
+import { SignInButtons, type SignIn } from '../components/SignInButtons'
 
 type JoinPageProps = {
   api: Api
   token: string
   /** 已登入的帳號 id；沒登入為 null */
   userId: string | null
-  onSignIn: () => Promise<string | null>
+  onSignIn: SignIn
   /** 加入（或本來就是成員）後進入牌群 */
   onEnter: (groupId: string) => void
   onHome: () => void
@@ -72,7 +72,7 @@ export function JoinPage({ api, token, userId, onSignIn, onEnter, onHome }: Join
     return shell(
       <>
         {title}
-        <GoogleButton onSignIn={onSignIn} label="用 Google 登入後加入" />
+        <SignInButtons onSignIn={onSignIn} action="登入後加入" />
       </>,
     )
   }

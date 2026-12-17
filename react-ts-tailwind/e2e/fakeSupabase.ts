@@ -131,6 +131,8 @@ export class FakeSupabase {
   /** 讓讀取失敗，模擬斷線 */
   failReads = false
   rpcCalls: string[] = []
+  /** 每次登入用的供應商（google、custom:line） */
+  signInProviders: string[] = []
   private seq = 0
 
   async attach(context: BrowserContext) {
@@ -259,6 +261,7 @@ export class FakeSupabase {
 
     // signInWithOAuth 把頁面導到這裡；直接帶 code 回到 redirect_to，像 Google 登入成功
     if (path === '/auth/v1/authorize') {
+      this.signInProviders.push(url.searchParams.get('provider') ?? '')
       const back = new URL(url.searchParams.get('redirect_to') ?? 'http://localhost:5199/')
       back.searchParams.set('code', `code-${this.nextSignIn}`)
       return route.fulfill({ status: 302, headers: { location: back.toString() } })

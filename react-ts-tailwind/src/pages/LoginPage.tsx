@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
-import { GoogleButton } from '../components/GoogleButton'
+import { SignInButtons, type SignIn } from '../components/SignInButtons'
 
 /** 還沒登入：說明與 Google 登入按鈕 */
-export function LoginPage({ notice, onSignIn }: { notice?: ReactNode; onSignIn: () => Promise<string | null> }) {
+export function LoginPage({ notice, onSignIn }: { notice?: ReactNode; onSignIn: SignIn }) {
   return (
     <div className="mx-auto max-w-sm space-y-6 px-4 pt-20 text-center">
       <div className="space-y-2">
@@ -15,7 +15,7 @@ export function LoginPage({ notice, onSignIn }: { notice?: ReactNode; onSignIn: 
           {notice}
         </div>
       )}
-      <GoogleButton onSignIn={onSignIn} />
+      <SignInButtons onSignIn={onSignIn} />
       <p className="text-xs text-slate-600">只看戰績不用登入：請牌群的人給你看板連結。</p>
       <a href="/privacy.html" className="text-xs text-slate-500 underline underline-offset-4">
         隱私權政策

@@ -18,6 +18,7 @@ import { RosterPage } from './pages/RosterPage'
 import { countHands } from './lib/handReplay'
 import { MePage } from './pages/MePage'
 import { ThemePicker } from './components/ThemePicker'
+import { SignInButtons, type SignIn } from './components/SignInButtons'
 import { adoptAccountTheme, chooseTheme, loadTheme, setAccountThemeSaver } from './lib/theme'
 import { OverviewPage } from './pages/OverviewPage'
 import { PlayerPage } from './pages/PlayerPage'
@@ -100,7 +101,7 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 /** 唯讀時進到要記帳的頁面：沒登入請他登入，唯讀成員說明沒有權限 */
-function NoPermission({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () => void }) {
+function NoPermission({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: SignIn }) {
   return (
     <div className="space-y-4 py-16 text-center">
       <p className="text-4xl">🔒</p>
@@ -109,13 +110,9 @@ function NoPermission({ signedIn, onSignIn }: { signedIn: boolean; onSignIn: () 
       ) : (
         <>
           <p className="text-slate-300">登入並加入牌群後才能記帳。</p>
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="h-12 rounded-xl bg-cyan-400 px-6 font-semibold text-slate-950 active:bg-cyan-300"
-          >
-            用 Google 登入
-          </button>
+          <div className="mx-auto max-w-xs">
+            <SignInButtons onSignIn={onSignIn} />
+          </div>
         </>
       )}
     </div>
@@ -206,7 +203,7 @@ type Account = {
   groups: MyGroup[]
   onSwitch: (groupId: string) => void
   onCreate: () => void
-  onSignIn: () => Promise<string | null>
+  onSignIn: SignIn
   onSignOut: () => void
   /** 重新讀取我的牌群（改名、改角色、退出後） */
   refreshGroups: () => Promise<void>
@@ -282,7 +279,7 @@ function Root({ api }: { api: Api }) {
     groups: myGroups ?? [],
     onSwitch: (id) => goTo({ name: 'group', id }),
     onCreate: () => setCreating(true),
-    onSignIn: authState.signInWithGoogle,
+    onSignIn: authState.signIn,
     onSignOut: () => void signOut(),
     refreshGroups: async () => {
       if (user) await loadGroups(user.id)
@@ -322,7 +319,7 @@ function Root({ api }: { api: Api }) {
             api={api}
             token={route.token}
             userId={userId}
-            onSignIn={authState.signInWithGoogle}
+            onSignIn={authState.signIn}
             onHome={() => goTo({ name: 'home' })}
             onEnter={(id) => {
               const enter = () => goTo({ name: 'group', id }, { replace: true })
@@ -338,7 +335,7 @@ function Root({ api }: { api: Api }) {
       if (!user) {
         return (
           <FullPage>
-            <LoginPage notice="登入後查看你的戰績。" onSignIn={authState.signInWithGoogle} />
+            <LoginPage notice="登入後查看你的戰績。" onSignIn={authState.signIn} />
           </FullPage>
         )
       }
@@ -362,7 +359,7 @@ function Root({ api }: { api: Api }) {
           <FullPage>
             <LoginPage
               notice={route.name === 'group' ? '登入後查看這個牌群。' : undefined}
-              onSignIn={authState.signInWithGoogle}
+              onSignIn={authState.signIn}
             />
           </FullPage>
         )
@@ -500,6 +497,7 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [signInOpen, setSignInOpen] = useState(false)
   const loadedOnce = useRef(false)
 
   const canEdit = canWrite(role)
@@ -705,7 +703,7 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
       </Centered>
     )
   } else if (blocked) {
-    content = <NoPermission signedIn={account.user !== null} onSignIn={() => void account.onSignIn()} />
+    content = <NoPermission signedIn={account.user !== null} onSignIn={account.onSignIn} />
   } else {
     switch (shown.name) {
       case 'new':
@@ -821,7 +819,7 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
             onLinksChanged={refresh}
           />
         ) : (
-          <NoPermission signedIn={account.user !== null} onSignIn={() => void account.onSignIn()} />
+          <NoPermission signedIn={account.user !== null} onSignIn={account.onSignIn} />
         )
         break
       case 'roster':
@@ -932,7 +930,7 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
             ) : (
               <button
                 type="button"
-                onClick={() => void account.onSignIn()}
+                onClick={() => setSignInOpen(true)}
                 className="rounded-full border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-xs text-cyan-200 active:bg-cyan-400/20"
               >
                 登入
@@ -982,6 +980,32 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
           ))}
         </div>
       </nav>
+      )}
+      {signInOpen && !account.user && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center"
+          onClick={() => setSignInOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sign-in-title"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="sign-in-title" className="text-lg font-semibold text-slate-100">
+              登入
+            </h2>
+            <SignInButtons onSignIn={account.onSignIn} />
+            <button
+              type="button"
+              onClick={() => setSignInOpen(false)}
+              className="h-11 w-full rounded-xl border border-slate-700 text-slate-300 active:bg-slate-800"
+            >
+              取消
+            </button>
+          </div>
+        </div>
       )}
       {menuOpen && account.user && (
         <AccountMenu

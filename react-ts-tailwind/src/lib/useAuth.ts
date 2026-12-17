@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { SupabaseClient, User } from '@supabase/supabase-js'
+import type { Provider, SupabaseClient, User } from '@supabase/supabase-js'
+import type { SignIn } from '../components/SignInButtons'
 
 type Auth = SupabaseClient['auth']
 
@@ -7,8 +8,8 @@ export type AuthState = {
   /** 還在讀取這台裝置存的登入狀態 */
   loading: boolean
   user: User | null
-  /** 導到 Google 登入，登入完回到目前的網址 */
-  signInWithGoogle: () => Promise<string | null>
+  /** 導到 Google 或 LINE 登入，登入完回到目前的網址 */
+  signIn: SignIn
   signOut: () => Promise<string | null>
 }
 
@@ -38,10 +39,11 @@ export function useAuth(auth: Auth | null): AuthState {
   return {
     loading,
     user,
-    signInWithGoogle: async () => {
+    signIn: async (provider) => {
       if (!auth) return '尚未設定 Supabase'
       const { error } = await auth.signInWithOAuth({
-        provider: 'google',
+        // LINE 是 Supabase 的自訂供應商，識別碼 custom:line
+        provider: (provider === 'line' ? 'custom:line' : 'google') as Provider,
         options: { redirectTo: window.location.origin + window.location.pathname },
       })
       return error?.message ?? null
