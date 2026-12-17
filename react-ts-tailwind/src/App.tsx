@@ -18,6 +18,7 @@ import { RosterPage } from './pages/RosterPage'
 import { countHands } from './lib/handReplay'
 import { MePage } from './pages/MePage'
 import { ThemePicker } from './components/ThemePicker'
+import { adoptAccountTheme, chooseTheme, loadTheme, setAccountThemeSaver } from './lib/theme'
 import { OverviewPage } from './pages/OverviewPage'
 import { PlayerPage } from './pages/PlayerPage'
 import { LiveSetupForm } from './components/LiveSetupForm'
@@ -247,6 +248,20 @@ function Root({ api }: { api: Api }) {
   }, [userId, loadGroups])
 
   const myGroups = user && groups?.userId === user.id ? groups.list : null
+
+  // 主題同步到帳號：登入後帳號有存就套用帳號的；帳號還沒存而這台選過，就把這台的存上去
+  const accountTheme: unknown = user?.user_metadata?.theme
+  useEffect(() => {
+    if (!userId || !auth) {
+      setAccountThemeSaver(null)
+      return
+    }
+    const authClient = auth
+    setAccountThemeSaver((id) => void authClient.updateUser({ data: { theme: id } }))
+    if (!adoptAccountTheme(accountTheme) && accountTheme === undefined && loadTheme() !== 'dark')
+      chooseTheme(loadTheme())
+    return () => setAccountThemeSaver(null)
+  }, [userId, accountTheme])
 
   // 首頁：登入後直接進上次看的牌群（沒有就第一個）
   useEffect(() => {
@@ -882,7 +897,7 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
       className="min-h-dvh bg-slate-950 text-slate-100"
       style={{ '--nav-h': '4rem' } as CSSProperties}
     >
-      <header className="sticky top-[env(safe-area-inset-top,0px)] z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
+      <header className="app-header sticky top-[env(safe-area-inset-top,0px)] z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-xl items-center gap-2 px-4">
           {back && (
             <button

@@ -116,7 +116,7 @@ export function MePage({ api, user, groups, onBack, onOpenGroup, onOpenRecord }:
 
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100">
-      <header className="sticky top-[env(safe-area-inset-top,0px)] z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
+      <header className="app-header sticky top-[env(safe-area-inset-top,0px)] z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-xl items-center gap-2 px-4">
           <button
             type="button"

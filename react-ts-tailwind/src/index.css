@@ -30,7 +30,9 @@ html {
 /* 所有淺色主題共用：正負分、警示、稱號標籤 */
 html[data-theme='sky'],
 html[data-theme='lavender'],
-html[data-theme='mint'] {
+html[data-theme='mint'],
+html[data-theme='scoreking'],
+html[data-theme='milktea'] {
   color-scheme: light;
 
   --color-emerald-200: #14532d;
@@ -134,6 +136,149 @@ html[data-theme='mint'] {
   --chart-accent: #0d6b64;
   --chart-grid: #a6cdcb;
   --chart-cursor: #6c8f8c;
+}
+
+/* 計分王：參考麻將計分王，淺灰底、白卡片、綠色強調；頁首另外是深綠底白字（下方 .app-header） */
+html[data-theme='scoreking'] {
+  background-color: #ebebeb;
+
+  --color-slate-50: #111111;
+  --color-slate-100: #1f1f1f;
+  --color-slate-200: #2e2e2e;
+  --color-slate-300: #3f3f3f;
+  --color-slate-400: #555555;
+  --color-slate-500: #6b6b6b;
+  --color-slate-600: #8a8a8a;
+  --color-slate-700: #c9c9c9;
+  --color-slate-800: #dedede;
+  --color-slate-900: #ffffff;
+  --color-slate-950: #ebebeb;
+
+  --color-cyan-100: #14401c;
+  --color-cyan-200: #1b5223;
+  --color-cyan-300: #23662c;
+  --color-cyan-400: #2e7d32;
+  --color-cyan-500: #43a047;
+
+  --color-emerald-400: #1b8a1b;
+  --color-rose-400: #d32f2f;
+
+  --chart-gain: #1b8a1b;
+  --chart-loss: #d32f2f;
+  --chart-accent: #2e7d32;
+  --chart-grid: #d6d6d6;
+  --chart-cursor: #8a8a8a;
+}
+
+/* 頁首：深綠底，裡面的文字層級換成白與淺綠 */
+html[data-theme='scoreking'] .app-header {
+  background-color: #376b3e;
+  border-color: #2c5732;
+
+  --color-slate-50: #ffffff;
+  --color-slate-100: #ffffff;
+  --color-slate-200: #f1f7f2;
+  --color-slate-300: #e2efe4;
+  --color-slate-400: #d3e6d6;
+  --color-slate-500: #bdd8c2;
+  --color-slate-700: #5d8a63;
+  --color-slate-800: #2c5732;
+  --color-cyan-100: #ffffff;
+  --color-cyan-200: #ffffff;
+  --color-cyan-300: #e2efe4;
+  --color-cyan-400: #ffffff;
+}
+
+/* 奶茶：米色暖調、咖啡色強調 */
+html[data-theme='milktea'] {
+  background-color: #f3ebe1;
+
+  --color-slate-50: #24170e;
+  --color-slate-100: #3b2a1e;
+  --color-slate-200: #4a3727;
+  --color-slate-300: #5c4633;
+  --color-slate-400: #735a44;
+  --color-slate-500: #8a705a;
+  --color-slate-600: #a68c75;
+  --color-slate-700: #dcc8b2;
+  --color-slate-800: #ebdccb;
+  --color-slate-900: #fffaf4;
+  --color-slate-950: #f3ebe1;
+
+  --color-cyan-100: #4a2412;
+  --color-cyan-200: #5e2f17;
+  --color-cyan-300: #7a3d1f;
+  --color-cyan-400: #8b4726;
+  --color-cyan-500: #a0522d;
+
+  --chart-accent: #8b4726;
+  --chart-grid: #dcc8b2;
+  --chart-cursor: #a68c75;
+}
+
+/*
+ * 深色主題：沿用預設深色的彩色字，只換底色層級（slate）與強調色（cyan）。
+ * 強調按鈕是 bg-cyan-400 配 text-slate-950，金色底配深色字。
+ */
+
+/* 牌桌綠：深綠絨布、金色強調 */
+html[data-theme='felt'] {
+  background-color: #0b1f16;
+
+  --color-slate-50: #f4faf6;
+  --color-slate-100: #e6f2ea;
+  --color-slate-200: #cfe3d6;
+  --color-slate-300: #b3cfbe;
+  --color-slate-400: #8fb3a0;
+  --color-slate-500: #6f9682;
+  --color-slate-600: #4f7563;
+  --color-slate-700: #2b4d3c;
+  --color-slate-800: #1f3d2e;
+  --color-slate-900: #12291e;
+  --color-slate-950: #0b1f16;
+
+  --color-cyan-100: #fbf1d3;
+  --color-cyan-200: #f6e2a6;
+  --color-cyan-300: #edcf75;
+  --color-cyan-400: #e0b84a;
+  --color-cyan-500: #c99a2e;
+
+  --chart-accent: #e0b84a;
+  --chart-grid: #2b4d3c;
+  --chart-cursor: #8fb3a0;
+}
+
+/* 紅金：深酒紅、喜氣金色；輸錢的紅調亮一點，才跟紅底分得開 */
+html[data-theme='redgold'] {
+  background-color: #1e0a0c;
+
+  --color-slate-50: #fdf6ef;
+  --color-slate-100: #f7e9dc;
+  --color-slate-200: #ecd3c2;
+  --color-slate-300: #dcb8a6;
+  --color-slate-400: #c49a8c;
+  --color-slate-500: #a37a6e;
+  --color-slate-600: #7d5850;
+  --color-slate-700: #5a2a2f;
+  --color-slate-800: #4a1d22;
+  --color-slate-900: #2a1013;
+  --color-slate-950: #1e0a0c;
+
+  --color-cyan-100: #fdf0cc;
+  --color-cyan-200: #fbe09a;
+  --color-cyan-300: #f7cf6b;
+  --color-cyan-400: #f2c14e;
+  --color-cyan-500: #d9a431;
+
+  --color-rose-300: #ffb3ab;
+  --color-rose-400: #ff8a80;
+  --color-emerald-400: #7ee0a0;
+
+  --chart-gain: #7ee0a0;
+  --chart-loss: #ff8a80;
+  --chart-accent: #f2c14e;
+  --chart-grid: #5a2a2f;
+  --chart-cursor: #c49a8c;
 }
 
 body {

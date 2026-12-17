@@ -1,16 +1,15 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { THEMES, applyTheme, loadTheme, saveTheme, type ThemeId } from '../lib/theme'
+import { THEMES, chooseTheme, loadTheme, type ThemeId } from '../lib/theme'
 
-/** 頁首的底色按鈕，點了從下方開出選單，選了立刻套用並記在這台裝置 */
+/** 頁首的底色按鈕，點了從下方開出選單，選了立刻套用；記在這台裝置，登入時也存到帳號 */
 export function ThemePicker() {
   const [open, setOpen] = useState(false)
   const [current, setCurrent] = useState<ThemeId>(loadTheme)
 
   const choose = (id: ThemeId) => {
     setCurrent(id)
-    saveTheme(id)
-    applyTheme(id)
+    chooseTheme(id)
     setOpen(false)
   }
 
@@ -19,7 +18,11 @@ export function ThemePicker() {
       <button
         type="button"
         aria-label="選擇底色"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          // 登入後可能套用了帳號的主題，打開時重新讀
+          setCurrent(loadTheme())
+          setOpen(true)
+        }}
         className="flex size-8 items-center justify-center rounded-full text-slate-400 active:bg-slate-800"
       >
         <svg
@@ -51,7 +54,7 @@ export function ThemePicker() {
               <h2 id="theme-title" className="text-lg font-semibold text-slate-100">
                 選擇底色
               </h2>
-              <p className="mt-1 text-sm text-slate-500">只會改這台裝置，不影響其他人。</p>
+              <p className="mt-1 text-sm text-slate-500">只會改你自己的畫面，不影響其他人；登入時會同步到你的其他裝置。</p>
               <div role="radiogroup" aria-label="底色" className="mt-4 grid grid-cols-2 gap-3">
                 {THEMES.map((t) => (
                   <button

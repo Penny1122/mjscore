@@ -84,7 +84,8 @@ export type LiveGameRow = {
   }[]
 }
 
-type FakeUser = { id: string; email: string; name: string }
+/** theme：帳號存的底色主題（user_metadata.theme） */
+type FakeUser = { id: string; email: string; name: string; theme?: string }
 type Member = { group_id: string; user_id: string; role: Role; joined_at: string }
 type Invite = {
   id: string
@@ -184,7 +185,7 @@ export class FakeSupabase {
       role: 'authenticated',
       email: u.email,
       app_metadata: { provider: 'google' },
-      user_metadata: { full_name: u.name },
+      user_metadata: { full_name: u.name, ...(u.theme ? { theme: u.theme } : {}) },
       created_at: '2026-01-01T00:00:00Z',
     }
   }
@@ -271,6 +272,15 @@ export class FakeSupabase {
       return json(this.session(userId))
     }
     if (path === '/auth/v1/logout') return route.fulfill({ status: 204, headers: CORS })
+    // auth.updateUser({ data })：合併進 user_metadata（這裡只用到 theme）
+    if (path === '/auth/v1/user' && req.method() === 'PUT') {
+      const c = this.caller(req.headers())
+      const u = this.users.find((x) => x.id === c.userId)
+      if (!u) return json({ message: 'not signed in' }, 401)
+      const body = (req.postDataJSON() ?? {}) as { data?: { theme?: string } }
+      if (body.data?.theme) u.theme = body.data.theme
+      return json(this.user(u.id))
+    }
     if (path === '/auth/v1/user') {
       const c = this.caller(req.headers())
       return c.userId ? json(this.user(c.userId)) : json({ message: 'not signed in' }, 401)

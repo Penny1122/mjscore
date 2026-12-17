@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from '@playwright/test'
+import { devices, expect, test as base, type Page } from '@playwright/test'
 import { ADMIN, FakeSupabase, GROUP_ID, GROUP_NAME, MEMBER, NEWBIE, SHARE_TOKEN, VIEWER } from './fakeSupabase'
 
 const test = base.extend<{ fake: FakeSupabase; signedInAs: string | null }>({
@@ -365,6 +365,48 @@ test.describe('登入與牌群', () => {
     await expect(html).not.toHaveAttribute('data-theme')
   })
 
+})
+
+test.describe('底色同步到帳號', () => {
+  test('選的主題存到帳號；換一台裝置登入會套用帳號的主題', async ({ page, fake, browser }) => {
+    await page.goto('/')
+    await expect(page.getByTestId('group-name')).toBeVisible()
+    await page.getByRole('button', { name: '選擇底色' }).click()
+    await page.getByRole('radio', { name: '牌桌綠' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'felt')
+    await expect.poll(() => fake.users.find((u) => u.id === ADMIN)?.theme).toBe('felt')
+
+    // 另一台裝置：新的瀏覽器環境，沒有存過主題
+    const other = await browser.newContext({ ...devices['Pixel 7'], baseURL: 'http://localhost:5199' })
+    await fake.attach(other)
+    await fake.signIn(other, ADMIN)
+    const page2 = await other.newPage()
+    await page2.goto('/')
+    await expect(page2.getByTestId('group-name')).toBeVisible()
+    await expect(page2.locator('html')).toHaveAttribute('data-theme', 'felt')
+    await page2.getByRole('button', { name: '選擇底色' }).click()
+    await expect(page2.getByRole('radio', { name: '牌桌綠' })).toHaveAttribute('aria-checked', 'true')
+    await other.close()
+  })
+
+  test('帳號還沒存主題時，把這台選過的存上去', async ({ page, fake }) => {
+    await page.addInitScript(() => localStorage.setItem('mjscore.theme', 'milktea'))
+    await page.goto('/')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'milktea')
+    await expect.poll(() => fake.users.find((u) => u.id === ADMIN)?.theme).toBe('milktea')
+  })
+
+  test.describe('沒登入', () => {
+    test.use({ signedInAs: null })
+    test('看板連結換主題只記在這台裝置', async ({ page, fake }) => {
+    await page.goto(`/s/${SHARE_TOKEN}`)
+    await page.getByRole('button', { name: '選擇底色' }).click()
+    await page.getByRole('radio', { name: '計分王' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'scoreking')
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#376b3e')
+    expect(fake.users.some((u) => u.theme)).toBe(false)
+    })
+  })
 })
 
 test.describe('紀錄', () => {
