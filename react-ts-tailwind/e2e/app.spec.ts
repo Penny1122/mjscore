@@ -981,6 +981,18 @@ test.describe('牌群成員與設定', () => {
   const confirmWith = (page: Page, label: string) =>
     page.getByRole('alertdialog').getByRole('button', { name: label }).click()
 
+  test('成員超過 6 位時先收合，只顯示 5 位（自己一定在），可以展開與收合', async ({ page, fake }) => {
+    for (let i = 1; i <= 6; i++) fake.addMember(`u-extra${i}`, 'viewer')
+    await openGroupPage(page)
+    const section = page.getByRole('region', { name: '成員（9）' })
+    await expect(section.getByTestId('member')).toHaveCount(5)
+    await expect(section.getByTestId('member').first()).toContainText('（你）')
+    await section.getByRole('button', { name: '顯示全部 9 位成員 ▾' }).click()
+    await expect(section.getByTestId('member')).toHaveCount(9)
+    await section.getByRole('button', { name: '收合成員 ▴' }).click()
+    await expect(section.getByTestId('member')).toHaveCount(5)
+  })
+
   test('管理員：看到成員與 email，改角色、移除成員', async ({ page, fake }) => {
     await openGroupPage(page)
     await expect(page.getByTestId('member')).toHaveCount(3)

@@ -46,6 +46,14 @@ const shortDate = (iso: string) => {
   return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
+/** 超過這麼多位成員就先收合 */
+const MEMBERS_FOLDED_MAX = 6
+/** 收合時顯示的成員：自己一定在，其餘依原本順序補到 5 位 */
+function membersFolded(members: GroupMember[]): GroupMember[] {
+  const me = members.filter((m) => m.isMe)
+  return [...me, ...members.filter((m) => !m.isMe)].slice(0, MEMBERS_FOLDED_MAX - 1)
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="scroll-mt-20 space-y-2">
@@ -98,6 +106,8 @@ export function GroupPage({
   const isAdmin = role === 'admin'
   const [members, setMembers] = useState<GroupMember[] | null>(null)
   const [invites, setInvites] = useState<GroupInvite[]>([])
+  /** 成員多的時候先收合，只顯示前幾位 */
+  const [showAllMembers, setShowAllMembers] = useState(false)
   const [settings, setSettings] = useState<GroupSettings | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -253,8 +263,14 @@ export function GroupPage({
       </Section>
 
       <Section title={`成員（${members.length}）`}>
-        <ul className="divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900">
-          {members.map((m) => (
+        <ul
+          id="member-list"
+          className="divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900"
+        >
+          {(members.length > MEMBERS_FOLDED_MAX && !showAllMembers
+            ? membersFolded(members)
+            : members
+          ).map((m) => (
             <li key={m.userId} className="flex items-center gap-3 px-3 py-2.5" data-testid="member">
               <MemberAvatar member={m} />
               <div className="min-w-0 flex-1">
@@ -341,6 +357,17 @@ export function GroupPage({
             </li>
           ))}
         </ul>
+        {members.length > MEMBERS_FOLDED_MAX && (
+          <button
+            type="button"
+            aria-expanded={showAllMembers}
+            aria-controls="member-list"
+            onClick={() => setShowAllMembers((v) => !v)}
+            className="h-11 w-full rounded-xl text-sm text-cyan-300 active:bg-slate-900"
+          >
+            {showAllMembers ? '收合成員 ▴' : `顯示全部 ${members.length} 位成員 ▾`}
+          </button>
+        )}
       </Section>
 
       {isAdmin && (
