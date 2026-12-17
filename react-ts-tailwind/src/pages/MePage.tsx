@@ -166,12 +166,22 @@ export function MePage({ api, user, groups, onBack, onOpenRecord }: MePageProps)
           onPick={async (name) => {
             try {
               await api.linkPlayer(linking.group.id, name)
-              setLinking(null)
-              setReload((n) => n + 1)
               return null
             } catch (e) {
               return toApiError(e).message
             }
+          }}
+          onSetAvatar={async (name, avatar) => {
+            try {
+              await api.setPlayerAvatar(linking.group.id, name, avatar)
+              return null
+            } catch (e) {
+              return toApiError(e).message
+            }
+          }}
+          onDone={() => {
+            setLinking(null)
+            setReload((n) => n + 1)
           }}
           onNotListed={() => {
             dismissLinkPrompt(user.id, linking.group.id)

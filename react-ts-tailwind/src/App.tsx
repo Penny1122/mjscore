@@ -1081,12 +1081,22 @@ function GroupApp({ api, group, role, account, initialRecord, askLink }: GroupAp
           onPick={async (name) => {
             try {
               await api.linkPlayer(groupId, name)
-              await refresh()
-              closeLinkDialog()
               return null
             } catch (e) {
               return toApiError(e).message
             }
+          }}
+          onSetAvatar={async (name, avatar) => {
+            try {
+              await api.setPlayerAvatar(groupId, name, avatar)
+              return null
+            } catch (e) {
+              return toApiError(e).message
+            }
+          }}
+          onDone={() => {
+            closeLinkDialog()
+            void refresh()
           }}
           onNotListed={dismissLink}
           onLater={closeLinkDialog}

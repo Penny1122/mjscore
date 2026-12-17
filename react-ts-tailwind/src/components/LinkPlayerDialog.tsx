@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { KnownPlayer } from '../types'
 import { guessPlayer, unlinkedPlayers } from '../lib/linkPrompt'
 import { Sheet } from './SeatDialogs'
+import { AvatarPicker } from './AvatarPicker'
+import { PlayerAvatar } from './PlayerAvatar'
 
 type LinkPlayerDialogProps = {
   groupName: string
@@ -9,8 +11,12 @@ type LinkPlayerDialogProps = {
   players: KnownPlayer[] | null
   /** 帳號名字，用來猜是哪一位 */
   accountName: string
-  /** 連結這位牌咖；回傳錯誤訊息，成功回傳 null */
+  /** 連結這位牌咖；回傳錯誤訊息，成功回傳 null（視窗接著請他選頭像） */
   onPick: (name: string) => Promise<string | null>
+  /** 連結後換自己的頭像；回傳錯誤訊息，成功回傳 null */
+  onSetAvatar: (name: string, avatar: string | null) => Promise<string | null>
+  /** 連結（與選頭像）完成，關掉視窗 */
+  onDone: () => void
   /** 我不在名單上：之後不再提醒 */
   onNotListed: () => void
   /** 之後再說 */
@@ -18,9 +24,20 @@ type LinkPlayerDialogProps = {
 }
 
 /** 「你是名單上的哪一位？」加入牌群後、總覽提醒、我的戰績共用 */
-export function LinkPlayerDialog({ groupName, players, accountName, onPick, onNotListed, onLater }: LinkPlayerDialogProps) {
+export function LinkPlayerDialog({
+  groupName,
+  players,
+  accountName,
+  onPick,
+  onSetAvatar,
+  onDone,
+  onNotListed,
+  onLater,
+}: LinkPlayerDialogProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** 已經連結好的牌咖，接著選頭像 */
+  const [linked, setLinked] = useState<{ name: string; avatar: string | null } | null>(null)
   const available = players ? unlinkedPlayers(players) : []
   const guess = guessPlayer(accountName, available)
   const others = available.filter((p) => p.name !== guess)
@@ -29,10 +46,43 @@ export function LinkPlayerDialog({ groupName, players, accountName, onPick, onNo
     setBusy(true)
     setError(null)
     const message = await onPick(name)
-    if (message) {
-      setError(message)
+    setBusy(false)
+    if (message) setError(message)
+    else setLinked({ name, avatar: players?.find((p) => p.name === name)?.avatar ?? null })
+  }
+
+  if (linked) {
+    const confirm = async (avatar: string | null) => {
+      if (avatar === linked.avatar) return onDone()
+      setBusy(true)
+      setError(null)
+      const message = await onSetAvatar(linked.name, avatar)
       setBusy(false)
+      if (message) setError(message)
+      else onDone()
     }
+    return (
+      <AvatarPicker
+        title="幫自己選個頭像"
+        name={linked.name}
+        value={linked.avatar}
+        busy={busy}
+        error={error}
+        cancelLabel="之後再選"
+        confirmLabel="用這個頭像"
+        requirePick
+        onCancel={onDone}
+        onConfirm={(avatar) => void confirm(avatar)}
+        intro={(picked) => (
+          <div className="flex items-center gap-3 rounded-xl border border-cyan-400/40 bg-cyan-400/10 p-3" data-testid="link-done">
+            <PlayerAvatar name={linked.name} avatar={picked} size="size-11" />
+            <p className="text-sm leading-6 text-slate-200">
+              已連結「<span className="font-semibold">{linked.name}</span>」！選個頭像，牌桌和名單上大家一眼就認出你。之後也能在名單點自己的頭像換。
+            </p>
+          </div>
+        )}
+      />
+    )
   }
 
   return (
