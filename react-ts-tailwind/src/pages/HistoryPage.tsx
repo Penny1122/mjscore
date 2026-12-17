@@ -13,7 +13,7 @@ export function HistoryPage({ records, canEdit, onOpen, onCreate }: HistoryPageP
   if (records.length === 0) {
     return (
       <div className="flex flex-col items-center gap-4 py-20 text-center">
-        <p className="text-4xl">🀄</p>
+        <img src="/favicon.svg" alt="" className="mx-auto size-20" />
         <p className="text-slate-400">還沒有任何紀錄</p>
         {canEdit && (
           <button

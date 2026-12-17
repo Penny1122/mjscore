@@ -6,7 +6,7 @@ export function LoginPage({ notice, onSignIn }: { notice?: ReactNode; onSignIn: 
   return (
     <div className="mx-auto max-w-sm space-y-6 px-4 pt-20 text-center">
       <div className="space-y-2">
-        <p className="text-5xl">🀄</p>
+        <img src="/favicon.svg" alt="" className="mx-auto size-24" />
         <h1 className="text-2xl font-semibold">麻將記分</h1>
         <p className="text-sm text-slate-400">記錄牌群的每一場輸贏、逐把計台與戰績。</p>
       </div>

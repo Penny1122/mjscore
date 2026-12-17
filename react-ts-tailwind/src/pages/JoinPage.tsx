@@ -35,7 +35,7 @@ export function JoinPage({ api, token, userId, onSignIn, onEnter, onHome }: Join
 
   const shell = (children: React.ReactNode) => (
     <div className="mx-auto max-w-sm space-y-5 px-4 pt-16 text-center">
-      <p className="text-4xl">🀄</p>
+      <img src="/favicon.svg" alt="" className="mx-auto size-20" />
       {children}
     </div>
   )

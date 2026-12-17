@@ -33,7 +33,7 @@ export function CreateGroupPage({
   return (
     <form onSubmit={submit} noValidate className="mx-auto max-w-sm space-y-4 px-4 pt-16">
       <div className="space-y-2 text-center">
-        <p className="text-4xl">🀄</p>
+        <img src="/favicon.svg" alt="" className="mx-auto size-20" />
         <h1 className="text-xl font-semibold">建立牌群</h1>
         {intro && <p className="text-sm text-slate-400">{intro}</p>}
       </div>
