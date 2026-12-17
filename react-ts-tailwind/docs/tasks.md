@@ -247,6 +247,11 @@
   - 不能用 Auto-discovery (OIDC)：LINE 網頁登入的 ID token 是 HS256，Supabase 只收 ES256，會出現 `unexpected signature algorithm "HS256"`
   - LINE 登入的帳號 user_metadata 只有 name、picture（沒申請 email 權限就沒有 email）；成員清單的頭像只讀 avatar_url，LINE 帳號先顯示名字第一個字
 - [x] 19.3 在 LINE 內建瀏覽器按 Google 登入：改用手機瀏覽器開同一頁（網址加 `openExternalBrowser=1`，打開後自動拿掉），因為 Google 不允許在 App 內建瀏覽器登入
+- [x] 19.4 引導連結牌咖：剛加入時問「你是名單上的哪一位？」、依帳號名字猜、總覽提醒（可關掉）、我的戰績沒連結時直接選（見 personal-stats-design.md〈引導成員連結〉）
+- [ ] 19.5 牌咖頭像：50 個手繪頭像（吉祥物 16、萬筒索各 9、字牌 7），新增牌咖、名單、選人時可以選；牌桌、選人名單、名單顯示頭像，沒選的顯示名字第一個字
+  - 資料庫：`0012_player_avatars.sql`（known_players.avatar、set_player_avatar；名單沒有這個名字時順便新增；合併時保留頭像）。**上線前要在正式站執行 0012**，再部署前端
+  - 權限：管理員、一般成員可以改任何牌咖；唯讀成員只能改連結到自己的牌咖
+  - 圖由 `scripts/make-avatars.py` 產生，清單在 `src/lib/avatars.ts`
 
 ## 之後再做
 

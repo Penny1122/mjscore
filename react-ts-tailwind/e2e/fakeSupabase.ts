@@ -52,7 +52,14 @@ const CORS = {
     'authorization, apikey, content-type, x-client-info, prefer, accept-profile, content-profile, x-supabase-api-version, x-share-token',
 }
 
-type NameRow = { name: string; last_used: string | null; created_at: string; group_id?: string; user_id?: string | null }
+type NameRow = {
+  name: string
+  last_used: string | null
+  created_at: string
+  group_id?: string
+  user_id?: string | null
+  avatar?: string | null
+}
 
 export type LiveGameRow = {
   id: string
@@ -321,6 +328,7 @@ export class FakeSupabase {
           last_played_at: p.last_used,
           created_at: p.created_at,
           user_id: p.user_id ?? null,
+          avatar: p.avatar ?? null,
         })),
       )
     }
@@ -494,6 +502,7 @@ export class FakeSupabase {
         if (target && old) {
           if (old.last_used && (!target.last_used || old.last_used > target.last_used)) target.last_used = old.last_used
           if (!target.user_id && old.user_id) target.user_id = old.user_id
+          if (!target.avatar && old.avatar) target.avatar = old.avatar
           this.players = this.players.filter((p) => p !== old)
         } else if (old) old.name = to
         return { ok: true, merged: Boolean(target), records: count }
@@ -735,6 +744,24 @@ export class FakeSupabase {
           return { error: 'member_not_found' }
         if (who) for (const p of roster) if (p.user_id === who) p.user_id = null
         player.user_id = who
+        return { ok: true }
+      }
+
+      case 'set_player_avatar': {
+        const avatar = (a.p_avatar as string | null) ?? null
+        if (avatar !== null && !/^[a-z]+-[a-z0-9]+$/.test(avatar)) return { error: 'invalid_avatar' }
+        const error = this.checkRole(c, groupId, ['admin', 'member', 'viewer'])
+        if (error) return { error }
+        const name = String(a.p_name ?? '').trim()
+        const player = this.players.find((p) => this.inGroup(p, groupId!) && p.name === name)
+        if (!player) {
+          if (this.checkRole(c, groupId, ['admin', 'member'])) return { error: 'player_not_found' }
+          if (!name || name.length > 30) return { error: 'invalid_name' }
+          this.players.push({ name, last_used: null, created_at: this.now(), group_id: groupId, avatar })
+          return { ok: true, added: true }
+        }
+        if (player.user_id !== c.userId && this.checkRole(c, groupId, ['admin', 'member'])) return { error: 'forbidden' }
+        player.avatar = avatar
         return { ok: true }
       }
 

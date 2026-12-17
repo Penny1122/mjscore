@@ -1,9 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import type { KnownPlayer, Venue } from '../types'
-import { formatDateTime } from '../lib/format'
 import { NAME_MAX } from '../lib/validation'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { RenameDialog } from '../components/RenameDialog'
+import { PlayerAvatar } from '../components/PlayerAvatar'
+import { AvatarPicker } from '../components/AvatarPicker'
+import { Sheet } from '../components/SeatDialogs'
 
 export type RosterKind = 'players' | 'venues'
 
@@ -15,8 +17,8 @@ type RosterPageProps = {
   /** 唯讀時不能新增、刪除 */
   canEdit: boolean
   busy: boolean
-  /** 成功回傳 true */
-  onAdd: (kind: RosterKind, name: string) => Promise<boolean>
+  /** 成功回傳 true；avatar：新增牌咖時選的頭像 */
+  onAdd: (kind: RosterKind, name: string, avatar?: string | null) => Promise<boolean>
   onForget: (kind: RosterKind, name: string) => void
   /** 牌咖改名，成功回傳 true */
   onRenamePlayer: (oldName: string, newName: string) => Promise<boolean>
@@ -28,10 +30,14 @@ type RosterPageProps = {
   /** 把自己連到這位牌咖，成功回傳 true */
   onLinkSelf?: (name: string) => Promise<boolean>
   onUnlinkSelf?: () => Promise<boolean>
+  /** 誰的頭像可以改：all 任何牌咖（管理員、一般成員）、mine 只有連結到自己的、none 不能改 */
+  avatarEdit?: 'all' | 'mine' | 'none'
+  /** 改頭像，成功回傳 true */
+  onSetAvatar?: (name: string, avatar: string | null) => Promise<boolean>
 }
 
 /** canOpen：上過桌的牌咖才有個人數據可看；linkedTo：連結的帳號 */
-type Item = { name: string; detail: string; canOpen: boolean; linkedTo: string | null }
+type Item = { name: string; detail: string; canOpen: boolean; linkedTo: string | null; avatar: string | null }
 
 const LABELS: Record<RosterKind, { tab: string; unit: string; placeholder: string; empty: string }> = {
   players: {
@@ -62,6 +68,8 @@ export function RosterPage({
   memberNames = null,
   onLinkSelf,
   onUnlinkSelf,
+  avatarEdit = 'none',
+  onSetAvatar,
 }: RosterPageProps) {
   const [kind, setKind] = useState<RosterKind>('players')
   const [name, setName] = useState('')
@@ -69,6 +77,34 @@ export function RosterPage({
   const [pending, setPending] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [claiming, setClaiming] = useState<string | null>(null)
+  /** 新增牌咖時選的頭像 */
+  const [newAvatar, setNewAvatar] = useState<string | null>(null)
+  /** 正在選頭像：新增中的牌咖（{ name: null }）或名單上的某位 */
+  const [avatarFor, setAvatarFor] = useState<{ name: string | null; value: string | null } | null>(null)
+  /** 開著「⋯」選單的牌咖 */
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+
+  /** 牌咖的「⋯」選單：換頭像、這是我／不是我、改名、刪除 */
+  type Action = { label: string; aria: string; tone: string; run: () => void }
+  const rowActions = (item: Item, isMine: boolean): Action[] => {
+    const list: Action[] = []
+    if (onSetAvatar && (avatarEdit === 'all' || (avatarEdit === 'mine' && isMine)))
+      list.push({
+        label: '換頭像',
+        aria: `${item.name} 換頭像`,
+        tone: 'text-slate-100',
+        run: () => setAvatarFor({ name: item.name, value: item.avatar }),
+      })
+    if (myUserId && onLinkSelf && !mine && item.linkedTo === null)
+      list.push({ label: '這是我', aria: `${item.name}是我`, tone: 'text-emerald-400', run: () => setClaiming(item.name) })
+    if (onUnlinkSelf && isMine)
+      list.push({ label: '不是我', aria: `${item.name}不是我`, tone: 'text-slate-300', run: () => void onUnlinkSelf() })
+    if (canEdit) {
+      list.push({ label: '改名', aria: `幫 ${item.name} 改名`, tone: 'text-cyan-300', run: () => setRenaming(item.name) })
+      list.push({ label: '從名單刪除', aria: `刪除 ${item.name}`, tone: 'text-rose-400', run: () => setPending(item.name) })
+    }
+    return list
+  }
   /** 我在這個牌群連結的牌咖 */
   const mine = myUserId ? (players.find((p) => p.userId === myUserId)?.name ?? null) : null
 
@@ -77,16 +113,20 @@ export function RosterPage({
     kind === 'players'
       ? players.map((p) => ({
           name: p.name,
-          detail: p.lastPlayedAt ? `最近上桌：${formatDateTime(p.lastPlayedAt)}` : '尚未上桌',
+          detail: p.lastPlayedAt ? `${shortDate(p.lastPlayedAt)} 上桌` : '尚未上桌',
           canOpen: p.lastPlayedAt !== null,
           linkedTo: p.userId ?? null,
+          avatar: p.avatar ?? null,
         }))
       : venues.map((v) => ({
           name: v.name,
-          detail: v.lastUsedAt ? `最近使用：${formatDateTime(v.lastUsedAt)}` : '尚未使用',
+          detail: v.lastUsedAt ? `${shortDate(v.lastUsedAt)} 用過` : '尚未使用',
           canOpen: false,
           linkedTo: null,
+          avatar: null,
         }))
+
+  const menuItem = menuFor ? items.find((i) => i.name === menuFor) : undefined
 
   const switchKind = (next: RosterKind) => {
     setKind(next)
@@ -101,7 +141,10 @@ export function RosterPage({
     if (trimmed.length > NAME_MAX) return setError(`最多 ${NAME_MAX} 個字`)
     if (items.some((i) => i.name === trimmed)) return setError(`「${trimmed}」已在名單中`)
     setError(null)
-    if (await onAdd(kind, trimmed)) setName('')
+    if (await onAdd(kind, trimmed, kind === 'players' ? newAvatar : undefined)) {
+      setName('')
+      setNewAvatar(null)
+    }
   }
 
   return (
@@ -126,6 +169,20 @@ export function RosterPage({
       {canEdit && (
         <form onSubmit={handleAdd} noValidate>
           <div className="flex gap-2">
+            {kind === 'players' && (
+              <button
+                type="button"
+                aria-label="選擇新牌咖的頭像"
+                onClick={() => setAvatarFor({ name: null, value: newAvatar })}
+                className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-dashed border-slate-600 active:bg-slate-800"
+              >
+                {newAvatar ? (
+                  <PlayerAvatar name={name || '?'} avatar={newAvatar} size="size-9" />
+                ) : (
+                  <span className="text-xs leading-4 text-slate-400">選<br />頭像</span>
+                )}
+              </button>
+            )}
             <input
               aria-label={`新增${label.unit}`}
               placeholder={label.placeholder}
@@ -157,7 +214,7 @@ export function RosterPage({
         <p className="px-1 text-xs leading-5 text-slate-500" data-testid="link-hint">
           {mine
             ? `你是「${mine}」，個人戰績會算進這位牌咖的紀錄。`
-            : '點自己的名字旁的「這是我」，個人戰績就會算進你在這個牌群的紀錄。'}
+            : '點自己名字右邊的「⋯」選「這是我」，個人戰績就會算進你在這個牌群的紀錄。'}
         </p>
       )}
 
@@ -168,79 +225,79 @@ export function RosterPage({
           className="divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900"
           aria-label={`${label.unit}名單`}
         >
-          {items.map((item) => (
-            <li key={item.name} className="flex items-center gap-3 py-2 pr-2 pl-4">
-              {item.canOpen ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenPlayer(item.name)}
-                  aria-label={`查看 ${item.name} 的個人數據`}
-                  className="-my-1 min-w-0 flex-1 rounded-lg py-1 text-left active:bg-slate-800"
-                >
-                  <span className="flex items-center gap-1 text-slate-100">
-                    <span className="truncate">{item.name}</span>
-                    <LinkBadge item={item} myUserId={myUserId} memberNames={memberNames} />
+          {items.map((item) => {
+            const isMine = item.linkedTo !== null && item.linkedTo === myUserId
+            const avatarEditable =
+              kind === 'players' && Boolean(onSetAvatar) && (avatarEdit === 'all' || (avatarEdit === 'mine' && isMine))
+            const actions = rowActions(item, isMine)
+            const nameLine = (
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="truncate text-slate-100">{item.name}</span>
+                <LinkBadge item={item} myUserId={myUserId} memberNames={memberNames} />
+              </span>
+            )
+            return (
+              <li key={item.name} className="flex min-h-16 items-center gap-3 py-2 pr-1 pl-3">
+                {kind === 'players' &&
+                  (avatarEditable ? (
+                    <button
+                      type="button"
+                      aria-label={`幫 ${item.name} 換頭像`}
+                      disabled={busy}
+                      onClick={() => setAvatarFor({ name: item.name, value: item.avatar })}
+                      className="-m-1 shrink-0 rounded-xl p-1 active:bg-slate-800"
+                    >
+                      <PlayerAvatar name={item.name} avatar={item.avatar} size="size-10" />
+                    </button>
+                  ) : (
+                    <PlayerAvatar name={item.name} avatar={item.avatar} size="size-10" />
+                  ))}
+                {item.canOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPlayer(item.name)}
+                    aria-label={`查看 ${item.name} 的個人數據`}
+                    className="-my-1 flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1 text-left active:bg-slate-800"
+                  >
+                    <span className="min-w-0 flex-1">
+                      {nameLine}
+                      <span className="block truncate text-xs text-slate-500">{item.detail}</span>
+                    </span>
                     <span className="text-slate-600" aria-hidden="true">
                       ›
                     </span>
-                  </span>
-                  <span className="block text-xs text-slate-600">{item.detail}</span>
-                </button>
-              ) : (
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1 text-slate-100">
-                    <span className="truncate">{item.name}</span>
-                    <LinkBadge item={item} myUserId={myUserId} memberNames={memberNames} />
-                  </p>
-                  <p className="text-xs text-slate-600">{item.detail}</p>
-                </div>
-              )}
-              {kind === 'players' && myUserId && onLinkSelf && !mine && item.linkedTo === null && (
-                <button
-                  type="button"
-                  aria-label={`${item.name}是我`}
-                  disabled={busy}
-                  onClick={() => setClaiming(item.name)}
-                  className="h-10 shrink-0 rounded-lg px-3 text-sm text-emerald-400 active:bg-emerald-400/10 disabled:opacity-50"
-                >
-                  這是我
-                </button>
-              )}
-              {kind === 'players' && onUnlinkSelf && mine === item.name && (
-                <button
-                  type="button"
-                  aria-label={`${item.name}不是我`}
-                  disabled={busy}
-                  onClick={() => void onUnlinkSelf()}
-                  className="h-10 shrink-0 rounded-lg px-3 text-sm text-slate-400 active:bg-slate-800 disabled:opacity-50"
-                >
-                  不是我
-                </button>
-              )}
-              {canEdit && kind === 'players' && (
-                <button
-                  type="button"
-                  aria-label={`幫 ${item.name} 改名`}
-                  disabled={busy}
-                  onClick={() => setRenaming(item.name)}
-                  className="h-10 rounded-lg px-3 text-sm text-cyan-400 active:bg-cyan-400/10 disabled:opacity-50"
-                >
-                  改名
-                </button>
-              )}
-              {canEdit && (
-                <button
-                  type="button"
-                  aria-label={`刪除 ${item.name}`}
-                  disabled={busy}
-                  onClick={() => setPending(item.name)}
-                  className="h-10 rounded-lg px-3 text-sm text-rose-400 active:bg-rose-500/10 disabled:opacity-50"
-                >
-                  刪除
-                </button>
-              )}
-            </li>
-          ))}
+                  </button>
+                ) : (
+                  <div className="min-w-0 flex-1">
+                    {nameLine}
+                    <p className="truncate text-xs text-slate-500">{item.detail}</p>
+                  </div>
+                )}
+                {kind === 'venues' && canEdit && (
+                  <button
+                    type="button"
+                    aria-label={`刪除 ${item.name}`}
+                    disabled={busy}
+                    onClick={() => setPending(item.name)}
+                    className="h-10 shrink-0 rounded-lg px-3 text-sm text-rose-400 active:bg-rose-500/10 disabled:opacity-50"
+                  >
+                    刪除
+                  </button>
+                )}
+                {kind === 'players' && actions.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label={`${item.name} 的選項`}
+                    disabled={busy}
+                    onClick={() => setMenuFor(item.name)}
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg text-xl leading-none text-slate-400 active:bg-slate-800 disabled:opacity-50"
+                  >
+                    ⋯
+                  </button>
+                )}
+              </li>
+            )
+          })}
         </ul>
       )}
 
@@ -284,6 +341,50 @@ export function RosterPage({
           setRenaming(null)
         }}
       />
+      {menuItem && (
+        <Sheet
+          title={menuItem.name}
+          footer={
+            <button
+              type="button"
+              onClick={() => setMenuFor(null)}
+              className="h-12 w-full rounded-xl border border-slate-700 text-slate-300 active:bg-slate-800"
+            >
+              取消
+            </button>
+          }
+        >
+          <div className="divide-y divide-slate-800 overflow-hidden rounded-xl border border-slate-800">
+            {rowActions(menuItem, menuItem.linkedTo !== null && menuItem.linkedTo === myUserId).map((a) => (
+              <button
+                key={a.label}
+                type="button"
+                aria-label={a.aria}
+                onClick={() => {
+                  setMenuFor(null)
+                  a.run()
+                }}
+                className={`block h-12 w-full px-4 text-left text-base active:bg-slate-800 ${a.tone}`}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
+      {avatarFor && (
+        <AvatarPicker
+          name={avatarFor.name ?? (name.trim() || undefined)}
+          value={avatarFor.value}
+          busy={busy}
+          onCancel={() => setAvatarFor(null)}
+          onConfirm={async (avatar) => {
+            if (avatarFor.name === null) setNewAvatar(avatar)
+            else if (onSetAvatar) await onSetAvatar(avatarFor.name, avatar)
+            setAvatarFor(null)
+          }}
+        />
+      )}
       {footer}
     </div>
   )
@@ -309,4 +410,12 @@ function LinkBadge({
   }
   const who = memberNames?.get(item.linkedTo)
   return who ? <span className="shrink-0 truncate text-xs text-slate-500">（{who}）</span> : null
+}
+
+/** 今年的只寫月/日，其他年份加上年 */
+function shortDate(iso: string): string {
+  const t = new Date(iso)
+  if (Number.isNaN(t.getTime())) return iso
+  const md = `${t.getMonth() + 1}/${t.getDate()}`
+  return t.getFullYear() === new Date().getFullYear() ? md : `${t.getFullYear()}/${md}`
 }

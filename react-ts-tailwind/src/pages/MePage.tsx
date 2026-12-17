@@ -2,12 +2,15 @@ import type { User } from '@supabase/supabase-js'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Api, MyGroup, MyPlayer } from '../lib/api'
 import { toApiError } from '../lib/api'
-import type { GameRecord } from '../types'
+import type { GameRecord, KnownPlayer } from '../types'
 import { amountColorClass, formatAmount, todayString } from '../lib/format'
 import { formatPercent } from '../lib/stats'
 import { computeProfile } from '../lib/profile'
 import { ME, monthGrid, myGames, myRecords, summarize, totalsBy, type MyGame, type Scope } from '../lib/myStats'
 import { Avatar } from '../components/AccountMenu'
+import { userName } from '../lib/userName'
+import { LinkPlayerDialog } from '../components/LinkPlayerDialog'
+import { dismissLinkPrompt } from '../lib/linkPrompt'
 import { CumulativeChart } from '../components/Charts'
 import { ThemePicker } from '../components/ThemePicker'
 import { PlayerPage } from './PlayerPage'
@@ -17,8 +20,6 @@ type MePageProps = {
   user: User
   groups: MyGroup[]
   onBack: () => void
-  /** 進到某個牌群（去連結牌咖） */
-  onOpenGroup: (groupId: string) => void
   onOpenRecord: (groupId: string, recordId: string) => void
 }
 
@@ -28,23 +29,31 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 
 const cardClass = 'rounded-2xl border border-slate-800 bg-slate-900 p-4'
 
-const userName = (user: User) =>
-  (user.user_metadata?.full_name as string | undefined) ??
-  (user.user_metadata?.name as string | undefined) ??
-  user.email?.split('@')[0] ?? '我'
-
 /** 日曆格的底色：贏綠、輸紅、打平灰 */
 const cellTone = (total: number) =>
   total > 0 ? 'bg-emerald-500/15' : total < 0 ? 'bg-rose-500/15' : 'bg-slate-800'
 
 /** 個人戰績：跨牌群（設計見 docs/personal-stats-design.md） */
-export function MePage({ api, user, groups, onBack, onOpenGroup, onOpenRecord }: MePageProps) {
+export function MePage({ api, user, groups, onBack, onOpenRecord }: MePageProps) {
   const [links, setLinks] = useState<MyPlayer[] | null>(null)
   const [records, setRecords] = useState<GameRecord[]>([])
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [scope, setScope] = useState<Scope>('all')
   const [detail, setDetail] = useState(false)
+  /** 正在選哪個牌群的牌咖，與那一群的名單（讀取中為 null） */
+  const [linking, setLinking] = useState<{ group: MyGroup; players: KnownPlayer[] | null } | null>(null)
+
+  const openLink = (group: MyGroup) => {
+    setLinking({ group, players: null })
+    api.fetchKnownPlayers(group.id).then(
+      (players) => setLinking((cur) => (cur?.group.id === group.id ? { group, players } : cur)),
+      (e) => {
+        setLinking(null)
+        setError(toApiError(e).message)
+      },
+    )
+  }
 
   useEffect(() => {
     let active = true
@@ -93,11 +102,25 @@ export function MePage({ api, user, groups, onBack, onOpenGroup, onOpenRecord }:
     const linkedGroups = groups.filter((g) => links.some((l) => l.groupId === g.id))
     content = (
       <div className="space-y-4">
-        <ProfileCard user={user} groups={groups} links={links} onOpenGroup={onOpenGroup} />
+        <ProfileCard user={user} groups={groups} links={links} onLink={openLink} />
         {links.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-slate-700 p-5 text-sm leading-6 text-slate-400">
-            還沒有連結任何牌咖。到牌群的「名單」，在自己的名字旁按「這是我」，你在那個牌群的紀錄就會算進這裡。
-          </p>
+          <div className="space-y-3 rounded-2xl border border-dashed border-slate-700 p-5" data-testid="link-empty">
+            <p className="text-sm leading-6 text-slate-400">
+              {groups.length === 0
+                ? '還沒有加入任何牌群。加入牌群後，選出名單上的你，紀錄就會算進這裡。'
+                : '還沒有連結任何牌咖。選出你在牌群名單上的名字，那個牌群的紀錄就會算進這裡。'}
+            </p>
+            {groups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => openLink(g)}
+                className="h-11 w-full rounded-xl bg-cyan-400/10 px-3 text-left text-cyan-100 active:bg-cyan-400/20"
+              >
+                選擇我在「{g.name}」的牌咖 ›
+              </button>
+            ))}
+          </div>
         ) : (
           <>
             <Overview
@@ -135,6 +158,28 @@ export function MePage({ api, user, groups, onBack, onOpenGroup, onOpenRecord }:
         </div>
       </header>
       <main className="mx-auto max-w-xl px-4 pt-4 pb-10">{content}</main>
+      {linking && (
+        <LinkPlayerDialog
+          groupName={linking.group.name}
+          players={linking.players}
+          accountName={userName(user)}
+          onPick={async (name) => {
+            try {
+              await api.linkPlayer(linking.group.id, name)
+              setLinking(null)
+              setReload((n) => n + 1)
+              return null
+            } catch (e) {
+              return toApiError(e).message
+            }
+          }}
+          onNotListed={() => {
+            dismissLinkPrompt(user.id, linking.group.id)
+            setLinking(null)
+          }}
+          onLater={() => setLinking(null)}
+        />
+      )}
     </div>
   )
 }
@@ -144,12 +189,12 @@ function ProfileCard({
   user,
   groups,
   links,
-  onOpenGroup,
+  onLink,
 }: {
   user: User
   groups: MyGroup[]
   links: MyPlayer[]
-  onOpenGroup: (groupId: string) => void
+  onLink: (group: MyGroup) => void
 }) {
   return (
     <section className={cardClass} aria-label="我的牌咖">
@@ -170,7 +215,7 @@ function ProfileCard({
               ) : (
                 <button
                   type="button"
-                  onClick={() => onOpenGroup(g.id)}
+                  onClick={() => onLink(g)}
                   className="-my-1 h-9 rounded-lg px-2 text-cyan-400 active:bg-cyan-400/10"
                 >
                   去連結 ›

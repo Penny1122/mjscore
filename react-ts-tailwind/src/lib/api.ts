@@ -21,6 +21,7 @@ export type ApiErrorCode =
   | 'member_not_found'
   | 'player_not_found'
   | 'player_taken'
+  | 'invalid_avatar'
   | 'link_conflict'
   | 'invalid_record'
   | 'invalid_name'
@@ -44,6 +45,7 @@ const MESSAGES: Record<ApiErrorCode, string> = {
   member_not_found: '找不到這位成員',
   player_not_found: '找不到這位牌咖',
   player_taken: '這位牌咖已經連結別人了',
+  invalid_avatar: '找不到這個頭像',
   link_conflict: '這兩位牌咖連結到不同的人，不能合併',
   invalid_record: '資料不正確',
   invalid_name: '名稱需為 1 到 30 個字',
@@ -146,7 +148,13 @@ type RecordRow = {
   record_players: { id: string; position: number; name: string; score: number; rounds: number }[]
 }
 
-type KnownPlayerRow = { name: string; last_played_at: string | null; created_at: string; user_id?: string | null }
+type KnownPlayerRow = {
+  name: string
+  last_played_at: string | null
+  created_at: string
+  user_id?: string | null
+  avatar?: string | null
+}
 type VenueRow = { name: string; last_used_at: string | null; created_at: string }
 
 /** 最近用過的排前面；還沒用過的依新增時間（新到舊）排在後面 */
@@ -284,12 +292,12 @@ export function createApi(client: SupabaseClient) {
       try {
         const { data, error } = await client
           .from('known_players')
-          .select('name, last_played_at, created_at, user_id')
+          .select('name, last_played_at, created_at, user_id, avatar')
           .eq('group_id', groupId)
         if (error) throw error
         return (data as KnownPlayerRow[])
           .sort(byRecent((p) => p.last_played_at))
-          .map((p) => ({ name: p.name, lastPlayedAt: p.last_played_at, userId: p.user_id ?? null }))
+          .map((p) => ({ name: p.name, lastPlayedAt: p.last_played_at, userId: p.user_id ?? null, avatar: p.avatar ?? null }))
       } catch (e) {
         throw toApiError(e)
       }
@@ -330,6 +338,11 @@ export function createApi(client: SupabaseClient) {
 
     async addPlayer(groupId: string, name: string): Promise<void> {
       await rpc('add_player', { p_group_id: groupId, p_name: name })
+    },
+
+    /** 牌咖頭像；null 是拿掉（管理員、一般成員都可以，唯讀成員只能改自己的）；名單上沒有這個名字時新增 */
+    async setPlayerAvatar(groupId: string, name: string, avatar: string | null): Promise<void> {
+      await rpc('set_player_avatar', { p_group_id: groupId, p_name: name, p_avatar: avatar })
     },
 
     async forgetPlayer(groupId: string, name: string): Promise<void> {

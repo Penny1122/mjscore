@@ -443,10 +443,19 @@ describe('牌咖連結', () => {
     expect(await createApi(recs.client).fetchRecordsInGroups([])).toEqual([])
   })
 
-  it('牌咖帶出連結的帳號', async () => {
+  it('牌咖帶出連結的帳號與頭像', async () => {
     const { client } = fakeClient({
-      select: { data: [{ name: 'AA', last_played_at: null, created_at: 't', user_id: 'u1' }], error: null },
+      select: {
+        data: [
+          { name: 'AA', last_played_at: null, created_at: 't', user_id: 'u1', avatar: 'lucky-cat' },
+          { name: 'BB', last_played_at: null, created_at: 's' },
+        ],
+        error: null,
+      },
     })
-    expect(await createApi(client).fetchKnownPlayers('g1')).toEqual([{ name: 'AA', lastPlayedAt: null, userId: 'u1' }])
+    expect(await createApi(client).fetchKnownPlayers('g1')).toEqual([
+      { name: 'AA', lastPlayedAt: null, userId: 'u1', avatar: 'lucky-cat' },
+      { name: 'BB', lastPlayedAt: null, userId: null, avatar: null },
+    ])
   })
 })

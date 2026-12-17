@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { seatWind } from '../lib/liveSetup'
+import { PlayerAvatar } from './PlayerAvatar'
 
 /**
  * 十字牌桌。座位 0～3 依逆時針排列（下一家 = 座位 + 1），
@@ -69,7 +70,10 @@ export function MahjongTable({
         )}
         {s.name ? (
           <>
-            <span className="block max-w-full truncate px-1 text-base font-medium text-slate-100">{s.name}</span>
+            <span className="flex max-w-full items-center justify-center gap-1.5 px-1">
+              <PlayerAvatar name={s.name} size="size-7" />
+              <span className="truncate text-base font-medium text-slate-100">{s.name}</span>
+            </span>
             {s.detail !== undefined && <span className="mt-0.5 block w-full">{s.detail}</span>}
           </>
         ) : (

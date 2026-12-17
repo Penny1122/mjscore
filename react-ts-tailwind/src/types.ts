@@ -44,6 +44,8 @@ export type KnownPlayer = {
   lastPlayedAt: string | null
   /** 連結的帳號（「這是我」）；沒連結為 null */
   userId?: string | null
+  /** 頭像代號（見 lib/avatars.ts）；沒選為 null */
+  avatar?: string | null
 }
 
 /**

@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import type { KnownPlayer } from '../types'
 import { MahjongTable } from './MahjongTable'
+import { PlayerAvatar } from './PlayerAvatar'
+import { AvatarPicker } from './AvatarPicker'
+import { useRememberAvatar } from '../lib/avatarContext'
 import { seatPlayer, swapSeats, type DraftSeats } from '../lib/liveSetup'
 
 /** 從下方升起的對話框 */
@@ -37,7 +40,10 @@ export function PlayerPicker({ title = '請選擇玩家', knownPlayers, exclude,
   const [selected, setSelected] = useState<string | null>(null)
   const [adding, setAdding] = useState(list.length === 0)
   const [newName, setNewName] = useState('')
+  const [newAvatar, setNewAvatar] = useState<string | null>(null)
+  const [choosingAvatar, setChoosingAvatar] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const rememberAvatar = useRememberAvatar()
 
   const confirm = () => {
     const name = adding ? newName : selected
@@ -45,10 +51,15 @@ export function PlayerPicker({ title = '請選擇玩家', knownPlayers, exclude,
       setError(adding ? '請填名字' : '請選一位玩家')
       return
     }
-    setError(onPick(name))
+    const message = onPick(name)
+    // 新玩家的頭像等名單有這個人之後才存；選了名單上已有的名字就不記
+    if (!message && adding && newAvatar && !knownPlayers.some((k) => k.name === name.trim()))
+      rememberAvatar(name.trim(), newAvatar)
+    setError(message)
   }
 
   return (
+    <>
     <Sheet
       title={title}
       footer={
@@ -95,7 +106,10 @@ export function PlayerPicker({ title = '請選擇玩家', knownPlayers, exclude,
                 on ? 'border-cyan-400 bg-cyan-400/15 text-slate-100' : 'border-slate-700 text-slate-200 active:bg-slate-800'
               }`}
             >
-              <span className="truncate">{k.name}</span>
+              <span className="flex min-w-0 items-center gap-3">
+                <PlayerAvatar name={k.name} avatar={k.avatar ?? null} size="size-9" />
+                <span className="truncate">{k.name}</span>
+              </span>
               {on && <span className="text-cyan-300">✓</span>}
             </button>
           )
@@ -103,6 +117,19 @@ export function PlayerPicker({ title = '請選擇玩家', knownPlayers, exclude,
         {list.length === 0 && !adding && <p className="text-center text-sm text-slate-500">名單裡的人都已經在桌上</p>}
       </div>
       {adding ? (
+        <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          aria-label="選擇新玩家的頭像"
+          onClick={() => setChoosingAvatar(true)}
+          className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-dashed border-slate-600 active:bg-slate-800"
+        >
+          {newAvatar ? (
+            <PlayerAvatar name={newName || '?'} avatar={newAvatar} size="size-9" />
+          ) : (
+            <span className="text-xs leading-4 text-slate-400">選<br />頭像</span>
+          )}
+        </button>
         <input
           aria-label="新玩家名字"
           placeholder="輸入新玩家名字"
@@ -114,8 +141,9 @@ export function PlayerPicker({ title = '請選擇玩家', knownPlayers, exclude,
             setError(null)
           }}
           onKeyDown={(e) => e.key === 'Enter' && confirm()}
-          className="mt-3 h-12 w-full rounded-xl border border-cyan-400 bg-slate-950 px-3 text-base outline-none"
+          className="h-12 min-w-0 flex-1 rounded-xl border border-cyan-400 bg-slate-950 px-3 text-base outline-none"
         />
+        </div>
       ) : (
         <button
           type="button"
@@ -129,6 +157,18 @@ export function PlayerPicker({ title = '請選擇玩家', knownPlayers, exclude,
         </button>
       )}
     </Sheet>
+    {choosingAvatar && (
+      <AvatarPicker
+        name={newName.trim() || undefined}
+        value={newAvatar}
+        onCancel={() => setChoosingAvatar(false)}
+        onConfirm={(avatar) => {
+          setNewAvatar(avatar)
+          setChoosingAvatar(false)
+        }}
+      />
+    )}
+    </>
   )
 }
 

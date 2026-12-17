@@ -3,8 +3,11 @@ import { useCallback, useEffect, useState } from 'react'
 /** 網址路徑對應的畫面（見 docs/groups-design.md〈畫面〉） */
 export type Route =
   | { name: 'home' }
-  /** record：進來直接看這筆紀錄（從個人戰績點進來，不放在網址） */
-  | { name: 'group'; id: string; record?: string }
+  /**
+   * record：進來直接看這筆紀錄（從個人戰績點進來，不放在網址）
+   * askLink：剛加入，問「你是名單上的哪一位？」（不放在網址）
+   */
+  | { name: 'group'; id: string; record?: string; askLink?: boolean }
   | { name: 'me' }
   | { name: 'share'; token: string }
   | { name: 'join'; token: string }

@@ -604,6 +604,7 @@ test.describe('紀錄', () => {
   test('刪除牌咖', async ({ page, fake }) => {
     await createAndOpen(page)
     await nav(page).getByRole('button', { name: '名單' }).click()
+    await page.getByRole('button', { name: '小美 的選項' }).click()
     await page.getByRole('button', { name: '刪除 小美' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '移除' }).click()
     await expect(page.getByText('小美')).toHaveCount(0)
@@ -714,17 +715,19 @@ test.describe('紀錄', () => {
     await nav(page).getByRole('button', { name: '名單' }).click()
 
     const dialog = page.getByRole('dialog')
+    await page.getByRole('button', { name: '阿明 的選項' }).click()
     await page.getByRole('button', { name: '幫 阿明 改名' }).click()
     await expect(dialog.getByLabel('新名字')).toHaveValue('阿明')
     await expect(dialog.getByRole('button', { name: '改名' })).toBeDisabled()
     await dialog.getByLabel('新名字').fill(' 大明 ')
     await dialog.getByRole('button', { name: '改名' }).click()
     await expect(dialog).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '幫 大明 改名' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '幫 阿明 改名' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '大明 的選項' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '阿明 的選項' })).toHaveCount(0)
     expect(fake.records[0].record_players.map((p) => p.name)).toContain('大明')
 
     // 同一筆紀錄裡有這兩個人，不能合併
+    await page.getByRole('button', { name: '小陳 的選項' }).click()
     await page.getByRole('button', { name: '幫 小陳 改名' }).click()
     await dialog.getByLabel('新名字').fill('老王')
     await expect(dialog).toContainText('兩人的紀錄會合併')
@@ -736,6 +739,7 @@ test.describe('紀錄', () => {
     await page.getByLabel('新增牌咖').fill('新來的')
     await page.getByRole('button', { name: '新增', exact: true }).click()
     await expect(page.getByRole('tab', { name: '牌咖（6）' })).toBeVisible()
+    await page.getByRole('button', { name: '新來的 的選項' }).click()
     await page.getByRole('button', { name: '幫 新來的 改名' }).click()
     await dialog.getByLabel('新名字').fill('老王')
     await dialog.getByRole('button', { name: '合併' }).click()
@@ -1511,6 +1515,149 @@ async function openMe(page: Page) {
   await expect(page.getByRole('heading', { name: '我的戰績' })).toBeVisible()
 }
 
+test.describe('牌咖頭像', () => {
+  const roster = async (page: Page) => {
+    await page.goto('/')
+    await nav(page).getByRole('button', { name: '名單' }).click()
+  }
+  const pick = (page: Page, label: string) =>
+    page.getByRole('dialog', { name: /頭像/ }).getByRole('radio', { name: label }).click()
+  const confirm = (page: Page) => page.getByRole('dialog', { name: /頭像/ }).getByRole('button', { name: '確定' }).click()
+  const avatarOf = (fake: FakeSupabase, name: string) => fake.players.find((p) => p.name === name)?.avatar ?? null
+
+  test.describe('管理員', () => {
+    test.use({ signedInAs: ADMIN })
+
+    test('新增牌咖時選頭像；名單上點頭像可以換、可以取消', async ({ page, fake }) => {
+      await roster(page)
+      await page.getByRole('button', { name: '選擇新牌咖的頭像' }).click()
+      await pick(page, '招財貓')
+      await confirm(page)
+      await page.getByLabel('新增牌咖').fill('阿明')
+      await page.getByRole('button', { name: '新增', exact: true }).click()
+      const list = page.getByRole('list', { name: '牌咖名單' })
+      await expect(list.locator('img[data-avatar="lucky-cat"]')).toBeVisible()
+      expect(avatarOf(fake, '阿明')).toBe('lucky-cat')
+
+      await page.getByRole('button', { name: '幫 阿明 換頭像' }).click()
+      await expect(page.getByRole('dialog', { name: '選擇「阿明」的頭像' })).toBeVisible()
+      await pick(page, '一萬')
+      await confirm(page)
+      await expect(list.locator('img[data-avatar="man-1"]')).toBeVisible()
+      expect(avatarOf(fake, '阿明')).toBe('man-1')
+
+      // 再點一次選到的取消，顯示名字第一個字
+      await page.getByRole('button', { name: '幫 阿明 換頭像' }).click()
+      await pick(page, '一萬')
+      await confirm(page)
+      await expect(list.locator('img[data-avatar]')).toHaveCount(0)
+      expect(avatarOf(fake, '阿明')).toBeNull()
+    })
+  })
+
+  test.describe('唯讀成員', () => {
+    test.use({ signedInAs: VIEWER })
+
+    test('只能換連結到自己的牌咖的頭像', async ({ page, fake }) => {
+      fake.players.push(
+        { name: 'AA', last_used: null, created_at: '2026-01-01', group_id: GROUP_ID, user_id: VIEWER },
+        { name: 'BB', last_used: null, created_at: '2026-01-02', group_id: GROUP_ID, avatar: 'tree-oak' },
+      )
+      await roster(page)
+      await expect(page.getByRole('button', { name: '幫 BB 換頭像' })).toHaveCount(0)
+      await expect(page.getByRole('list', { name: '牌咖名單' }).locator('img[data-avatar="tree-oak"]')).toBeVisible()
+      await page.getByRole('button', { name: '幫 AA 換頭像' }).click()
+      await pick(page, '紅包')
+      await confirm(page)
+      await expect(page.getByRole('list', { name: '牌咖名單' }).locator('img[data-avatar="lucky-redpacket"]')).toBeVisible()
+      expect(avatarOf(fake, 'AA')).toBe('lucky-redpacket')
+    })
+  })
+})
+
+test.describe('引導連結牌咖', () => {
+  const addPlayers = (fake: FakeSupabase, names: string[]) =>
+    fake.players.push(...names.map((name) => ({ name, last_used: null, created_at: '2026-01-01', group_id: GROUP_ID })))
+  const linkedTo = (fake: FakeSupabase, userId: string) => fake.players.find((p) => p.user_id === userId)?.name
+
+  test.describe('剛加入', () => {
+    test.use({ signedInAs: NEWBIE })
+
+    test('加入後問是哪一位；名字跟帳號一樣時直接問「你是 X 嗎？」', async ({ page, fake }) => {
+      addPlayers(fake, ['阿明', '新朋友', '老王'])
+      const token = fake.addInvite('member')
+      await page.goto(`/join/${token}`)
+      await page.getByRole('button', { name: '加入' }).click()
+      const dialog = page.getByRole('dialog', { name: '你是名單上的哪一位？' })
+      await expect(dialog.getByTestId('link-guess')).toContainText('你是 新朋友 嗎？')
+      await dialog.getByRole('button', { name: '對，這是我' }).click()
+      await expect(dialog).toHaveCount(0)
+      expect(linkedTo(fake, NEWBIE)).toBe('新朋友')
+      await expect(page.getByTestId('link-banner')).toHaveCount(0)
+    })
+
+    test('猜不到就從清單選；我不在名單上之後不再提醒', async ({ page, fake }) => {
+      addPlayers(fake, ['阿明', '老王'])
+      const token = fake.addInvite('viewer')
+      await page.goto(`/join/${token}`)
+      await page.getByRole('button', { name: '加入' }).click()
+      const dialog = page.getByRole('dialog', { name: '你是名單上的哪一位？' })
+      await expect(dialog.getByTestId('link-guess')).toHaveCount(0)
+      await expect(dialog.getByRole('list', { name: '選擇你的牌咖' })).toContainText('阿明')
+      await dialog.getByRole('button', { name: '我不在名單上' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByTestId('link-banner')).toHaveCount(0)
+      await page.reload()
+      await expect(page.getByTestId('group-name')).toBeVisible()
+      await expect(page.getByTestId('link-banner')).toHaveCount(0)
+      expect(linkedTo(fake, NEWBIE)).toBeUndefined()
+    })
+  })
+
+  test.describe('已經是成員', () => {
+    test.use({ signedInAs: MEMBER })
+
+    test('總覽提醒：按選擇從清單連結，提醒消失', async ({ page, fake }) => {
+      addPlayers(fake, ['阿明', '小美'])
+      await page.goto('/')
+      const banner = page.getByTestId('link-banner')
+      await expect(banner).toContainText('連結你的牌咖')
+      await banner.getByRole('button', { name: '選擇' }).click()
+      // 帳號名字「成員小美」包含「小美」
+      const dialog = page.getByRole('dialog', { name: '你是名單上的哪一位？' })
+      await expect(dialog.getByTestId('link-guess')).toContainText('小美')
+      await dialog.getByRole('button', { name: '阿明' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(banner).toHaveCount(0)
+      expect(linkedTo(fake, MEMBER)).toBe('阿明')
+    })
+
+    test('總覽提醒按 ✕ 之後不再出現；之後再說只關掉視窗', async ({ page, fake }) => {
+      addPlayers(fake, ['阿明'])
+      await page.goto('/')
+      const banner = page.getByTestId('link-banner')
+      await banner.getByRole('button', { name: '選擇' }).click()
+      await page.getByRole('button', { name: '之後再說' }).click()
+      await expect(banner).toBeVisible()
+      await page.getByRole('button', { name: '不再提醒連結牌咖' }).click()
+      await expect(banner).toHaveCount(0)
+      await page.reload()
+      await expect(page.getByTestId('group-name')).toBeVisible()
+      await expect(banner).toHaveCount(0)
+    })
+
+    test('我的戰績沒連結時：直接選牌群裡的牌咖，選完看到戰績', async ({ page, fake }) => {
+      addPlayers(fake, ['阿明', '老王'])
+      await page.goto('/me')
+      await page.getByTestId('link-empty').getByRole('button', { name: `選擇我在「${GROUP_NAME}」的牌咖 ›` }).click()
+      await page.getByRole('dialog', { name: '你是名單上的哪一位？' }).getByRole('button', { name: '老王' }).click()
+      await expect(page.getByTestId('my-player')).toHaveText('牌咖：老王')
+      await expect(page.getByTestId('link-empty')).toHaveCount(0)
+      expect(linkedTo(fake, MEMBER)).toBe('老王')
+    })
+  })
+})
+
 test.describe('牌咖連結與個人戰績', () => {
   test.describe('唯讀成員', () => {
     test.use({ signedInAs: VIEWER })
@@ -1535,18 +1682,20 @@ test.describe('牌咖連結與個人戰績', () => {
       await nav(page).getByRole('button', { name: '名單' }).click()
       await expect(page.getByTestId('link-hint')).toContainText('這是我')
       // 已連結別人的不能選，顯示連到誰
-      await expect(page.getByRole('button', { name: 'BB是我' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'BB 的選項' })).toHaveCount(0)
       await expect(page.getByRole('list', { name: '牌咖名單' })).toContainText('（成員小美）')
 
-      await page.getByRole('button', { name: 'AA是我' }).click()
+      await page.getByRole('button', { name: 'AA 的選項' }).click()
+    await page.getByRole('button', { name: 'AA是我' }).click()
       await page.getByRole('alertdialog').getByRole('button', { name: '這是我' }).click()
       await expect(page.getByTestId('me-badge')).toBeVisible()
       await expect(page.getByTestId('link-hint')).toContainText('你是「AA」')
       expect(fake.players.find((p) => p.name === 'AA')?.user_id).toBe(VIEWER)
       // 已經連結了，其他人旁邊不再出現「這是我」
-      await expect(page.getByRole('button', { name: /^(?!.*不是我).*是我$/ })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /的選項$/ })).toHaveCount(1)
 
-      await page.getByRole('button', { name: 'AA不是我' }).click()
+      await page.getByRole('button', { name: 'AA 的選項' }).click()
+    await page.getByRole('button', { name: 'AA不是我' }).click()
       await expect(page.getByTestId('me-badge')).toHaveCount(0)
       expect(fake.players.find((p) => p.name === 'AA')?.user_id).toBeNull()
     })
@@ -1656,10 +1805,12 @@ test.describe('牌咖連結與個人戰績', () => {
     await expect(page.getByRole('heading', { name: '歷史紀錄' })).toBeVisible()
   })
 
-  test('還沒連結時說明怎麼連結，「去連結」進到那個牌群', async ({ page }) => {
+  test('還沒連結時說明怎麼連結，「去連結」直接開出選擇牌咖的視窗', async ({ page }) => {
     await page.goto('/me')
     await expect(page.getByText('還沒有連結任何牌咖')).toBeVisible()
     await page.getByRole('button', { name: '去連結 ›' }).click()
-    await expect(page).toHaveURL(new RegExp(`/g/${GROUP_ID}$`))
+    await expect(page.getByRole('dialog', { name: '你是名單上的哪一位？' })).toBeVisible()
+    await page.getByRole('button', { name: '之後再說' }).click()
+    await expect(page).toHaveURL(/\/me$/)
   })
 })

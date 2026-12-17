@@ -7,6 +7,7 @@ import { isAuthError, toApiError, type Api, type GroupRole, type MyGroup } from 
 import { loadLastGroup, saveLastGroup, useRoute } from './lib/route'
 import { canChange, canManage, canWrite } from './lib/roles'
 import { AccountMenu, Avatar } from './components/AccountMenu'
+import { userName } from './lib/userName'
 import { LoginPage } from './pages/LoginPage'
 import { JoinPage } from './pages/JoinPage'
 import { CreateGroupPage } from './pages/CreateGroupPage'
@@ -19,6 +20,9 @@ import { countHands } from './lib/handReplay'
 import { MePage } from './pages/MePage'
 import { ThemePicker } from './components/ThemePicker'
 import { SignInButtons, type SignIn } from './components/SignInButtons'
+import { LinkPlayerDialog } from './components/LinkPlayerDialog'
+import { AvatarContext, RememberAvatarContext } from './lib/avatarContext'
+import { dismissLinkPrompt, isLinkPromptDismissed, unlinkedPlayers } from './lib/linkPrompt'
 import { adoptAccountTheme, chooseTheme, loadTheme, setAccountThemeSaver } from './lib/theme'
 import { OverviewPage } from './pages/OverviewPage'
 import { PlayerPage } from './pages/PlayerPage'
@@ -322,7 +326,8 @@ function Root({ api }: { api: Api }) {
             onSignIn={authState.signIn}
             onHome={() => goTo({ name: 'home' })}
             onEnter={(id) => {
-              const enter = () => goTo({ name: 'group', id }, { replace: true })
+              // 剛加入：進到牌群後問是名單上的哪一位
+              const enter = () => goTo({ name: 'group', id, askLink: true }, { replace: true })
               if (userId) void loadGroups(userId).then(enter)
               else enter()
             }}
@@ -348,7 +353,6 @@ function Root({ api }: { api: Api }) {
             if (window.history.length > 1) window.history.back()
             else goTo({ name: 'home' })
           }}
-          onOpenGroup={(id) => goTo({ name: 'group', id })}
           onOpenRecord={(id, record) => goTo({ name: 'group', id, record })}
         />
       )
@@ -432,6 +436,7 @@ function Root({ api }: { api: Api }) {
           role={group.role}
           account={account}
           initialRecord={route.record}
+          askLink={route.askLink}
         />
       )
     }
@@ -479,9 +484,11 @@ type GroupAppProps = {
   account: Account
   /** 一進來直接看這筆紀錄（從個人戰績點進來），返回到歷史紀錄 */
   initialRecord?: string
+  /** 剛加入：問「你是名單上的哪一位？」 */
+  askLink?: boolean
 }
 
-function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
+function GroupApp({ api, group, role, account, initialRecord, askLink }: GroupAppProps) {
   const groupId = group.id
   // 一進來先看總覽
   // 頁面堆疊：最後一個是目前頁面；點進去用 push，返回用 pop，切換分頁就重設
@@ -502,6 +509,29 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
 
   const canEdit = canWrite(role)
   const userId = role ? (account.user?.id ?? null) : null
+  // 連結「這位牌咖是我」的引導：剛加入時問一次；還沒連結時總覽上方提醒，可以關掉
+  const [askPending, setAskPending] = useState(Boolean(askLink))
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [promptDismissed, setPromptDismissed] = useState(() =>
+    userId ? isLinkPromptDismissed(userId, groupId) : true,
+  )
+  const canPromptLink =
+    userId !== null &&
+    status === 'ready' &&
+    !knownPlayers.some((p) => p.userId === userId) &&
+    unlinkedPlayers(knownPlayers).length > 0
+  const showLinkDialog = canPromptLink && (linkOpen || askPending)
+  const closeLinkDialog = () => {
+    setLinkOpen(false)
+    setAskPending(false)
+  }
+  const dismissLink = () => {
+    if (userId) dismissLinkPrompt(userId, groupId)
+    setPromptDismissed(true)
+    closeLinkDialog()
+  }
+
+
   /** 帳號 id → 名字，紀錄明細顯示記錄者用（只有成員讀得到） */
   const [memberNames, setMemberNames] = useState<Map<string, string> | null>(null)
   useEffect(() => {
@@ -773,6 +803,31 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
             <p className="mb-3 text-sm text-slate-400" data-testid="group-name">
               {group.name}
             </p>
+            {canPromptLink && !promptDismissed && (
+              <div
+                className="mb-4 flex items-center gap-2 rounded-2xl border border-cyan-400/40 bg-cyan-400/10 p-3"
+                data-testid="link-banner"
+              >
+                <p className="min-w-0 flex-1 text-sm leading-6 text-slate-200">
+                  連結你的牌咖，就能在「我的戰績」看到自己的數據
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setLinkOpen(true)}
+                  className="h-9 shrink-0 rounded-lg bg-cyan-400 px-3 text-sm font-semibold text-slate-950 active:bg-cyan-300"
+                >
+                  選擇
+                </button>
+                <button
+                  type="button"
+                  aria-label="不再提醒連結牌咖"
+                  onClick={dismissLink}
+                  className="flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-400 active:bg-slate-800"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
             <LiveGameCards games={liveGames} onOpen={(id) => push({ name: 'live', id })} />
             <OverviewPage
               records={records}
@@ -830,10 +885,16 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
             venues={venues}
             canEdit={canManage(role)}
             busy={busy}
-            onAdd={(kind, name) =>
-              runWrite(() =>
-                kind === 'players' ? api.addPlayer(groupId, name) : api.addVenue(groupId, name),
-              )
+            onAdd={(kind, name, avatar) =>
+              runWrite(async () => {
+                if (kind === 'venues') return api.addVenue(groupId, name)
+                await api.addPlayer(groupId, name)
+                if (avatar) await api.setPlayerAvatar(groupId, name, avatar)
+              })
+            }
+            avatarEdit={canWrite(role) ? 'all' : role ? 'mine' : 'none'}
+            onSetAvatar={(name, avatar) =>
+              runWrite(() => api.setPlayerAvatar(groupId, name, avatar), { anyMember: true })
             }
             onForget={(kind, name) =>
               void runWrite(() =>
@@ -889,8 +950,39 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
 
   const tab = activeTab(stack[0])
   const tabs = canEdit ? EDIT_TABS : READ_ONLY_TABS
+  /** 牌咖名字 → 頭像，牌桌、選人名單用；還沒存進名單的新玩家用記住的頭像 */
+  /**
+   * 選人時新增的玩家選了頭像：馬上存（名單上還沒有就順便新增，開局的新玩家要到存紀錄才會進名單）；
+   * 存好之前先用記住的頭像顯示
+   */
+  const [pendingAvatars, setPendingAvatars] = useState<ReadonlyMap<string, string>>(new Map())
+  const rememberAvatar = useCallback(
+    (name: string, avatar: string | null) => {
+      if (!avatar || !canWrite(role)) return
+      setPendingAvatars((m) => new Map(m).set(name, avatar))
+      void api
+        .setPlayerAvatar(groupId, name, avatar)
+        .then(() => refresh())
+        .catch((e) => setError(toApiError(e).message))
+        .finally(() =>
+          setPendingAvatars((m) => {
+            const next = new Map(m)
+            next.delete(name)
+            return next
+          }),
+        )
+    },
+    [api, groupId, role, refresh],
+  )
+  const avatarMap = useMemo(() => {
+    const map = new Map(pendingAvatars)
+    for (const p of knownPlayers) if (p.avatar) map.set(p.name, p.avatar)
+    return map
+  }, [knownPlayers, pendingAvatars])
 
   return (
+    <AvatarContext.Provider value={avatarMap}>
+    <RememberAvatarContext.Provider value={rememberAvatar}>
     <div
       className="min-h-dvh bg-slate-950 text-slate-100"
       style={{ '--nav-h': '4rem' } as CSSProperties}
@@ -981,6 +1073,25 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
         </div>
       </nav>
       )}
+      {showLinkDialog && account.user && (
+        <LinkPlayerDialog
+          groupName={group.name}
+          players={knownPlayers}
+          accountName={userName(account.user)}
+          onPick={async (name) => {
+            try {
+              await api.linkPlayer(groupId, name)
+              await refresh()
+              closeLinkDialog()
+              return null
+            } catch (e) {
+              return toApiError(e).message
+            }
+          }}
+          onNotListed={dismissLink}
+          onLater={closeLinkDialog}
+        />
+      )}
       {signInOpen && !account.user && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center"
@@ -1048,5 +1159,7 @@ function GroupApp({ api, group, role, account, initialRecord }: GroupAppProps) {
         />
       )}
     </div>
+    </RememberAvatarContext.Provider>
+    </AvatarContext.Provider>
   )
 }

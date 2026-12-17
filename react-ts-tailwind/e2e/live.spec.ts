@@ -128,6 +128,29 @@ test.describe('逐把計台：開局', () => {
     })
   })
 
+  test('牌桌與選人名單顯示頭像；新玩家可以選頭像，馬上存進名單', async ({ page, fake }) => {
+    fake.players[0].avatar = 'lucky-cat'
+    await openLiveSetup(page)
+    await nextStep(page)
+    await page.getByRole('button', { name: /^座位：東家 空位/ }).click()
+    const picker = dialog(page, '請選擇玩家')
+    await expect(picker.getByRole('radio', { name: '阿明' }).locator('img[data-avatar="lucky-cat"]')).toBeVisible()
+    await picker.getByRole('radio', { name: '阿明' }).click()
+    await picker.getByRole('button', { name: '確認' }).click()
+    await expect(page.getByRole('button', { name: '座位：東家 阿明（莊）' }).locator('img[data-avatar="lucky-cat"]')).toBeVisible()
+
+    await page.getByRole('button', { name: /^座位：南家 空位/ }).click()
+    await picker.getByRole('button', { name: '＋ 新增玩家' }).click()
+    await picker.getByLabel('新玩家名字').fill('小陳')
+    await picker.getByRole('button', { name: '選擇新玩家的頭像' }).click()
+    const avatars = dialog(page, '選擇「小陳」的頭像')
+    await avatars.getByRole('radio', { name: '鑽石' }).click()
+    await avatars.getByRole('button', { name: '確定' }).click()
+    await picker.getByRole('button', { name: '確認' }).click()
+    await expect(page.getByRole('button', { name: '座位：南家 小陳' }).locator('img[data-avatar="lucky-diamond"]')).toBeVisible()
+    await expect.poll(() => fake.players.find((p) => p.name === '小陳')?.avatar).toBe('lucky-diamond')
+  })
+
   test('規則沒填好不能下一步；新玩家名字不能和桌上重複', async ({ page, fake }) => {
     await openLiveSetup(page)
     await page.locator('#live-tai').fill('0')
