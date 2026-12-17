@@ -19,7 +19,7 @@ export function GoogleButton({ onSignIn, label = '用 Google 登入' }: { onSign
             setBusy(false)
           }
         }}
-        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-white font-semibold text-slate-900 active:bg-slate-200 disabled:opacity-60"
+        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-[#dadce0] bg-white font-semibold text-[#1f1f1f] active:bg-[#e8eaed] disabled:opacity-60"
       >
         <svg viewBox="0 0 48 48" aria-hidden="true" className="size-5">
           <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
