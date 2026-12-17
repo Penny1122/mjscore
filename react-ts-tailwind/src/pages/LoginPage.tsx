@@ -17,6 +17,9 @@ export function LoginPage({ notice, onSignIn }: { notice?: ReactNode; onSignIn: 
       )}
       <GoogleButton onSignIn={onSignIn} />
       <p className="text-xs text-slate-600">只看戰績不用登入：請牌群的人給你看板連結。</p>
+      <a href="/privacy.html" className="text-xs text-slate-500 underline underline-offset-4">
+        隱私權政策
+      </a>
     </div>
   )
 }
