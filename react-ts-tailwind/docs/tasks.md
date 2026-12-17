@@ -242,14 +242,15 @@
 ## 19. 介面
 
 - [x] 19.1 新增底色主題：計分王（淺灰底、深綠頁首）、奶茶（淺）、牌桌綠（深）、紅金（深）；登入時主題存到帳號（Supabase user_metadata.theme，不用 migration），換裝置登入會套用，帳號沒存時把這台的存上去；沒登入只記在這台
-- [ ] 19.2 LINE 登入：登入頁、加入牌群頁、看板連結的登入多一顆「用 LINE 登入」（Supabase 自訂供應商 `custom:line`）；Vercel 設 `VITE_LINE_LOGIN=1` 才顯示，要等 LINE Developers 與 Supabase 設好。用 Google 和 LINE 登入是兩個不同帳號（email 相同且都驗證過才會合併）
+- [x] 19.2 LINE 登入：登入頁、加入牌群頁、看板連結的登入多一顆「用 LINE 登入」（Supabase 自訂供應商 `custom:line`）；Vercel 設 `VITE_LINE_LOGIN=1` 才顯示，要等 LINE Developers 與 Supabase 設好。用 Google 和 LINE 登入是兩個不同帳號（email 相同且都驗證過才會合併）
   - 設定（2026-12-17 在正式站試成功）：LINE Developers 的 LINE Login channel，Callback URL 是 `https://<project>.supabase.co/auth/v1/callback`；Supabase 自訂供應商要**一開始就選 Manual configuration (OAuth2)**（建好後不能改類型），Issuer URL 留空，Authorization `https://access.line.me/oauth2/v2.1/authorize`、Token `https://api.line.me/oauth2/v2.1/token`、Userinfo `https://api.line.me/oauth2/v2.1/userinfo`，Scopes `openid,profile`（逗號分隔），打開 Allow users without email
+  - LINE Login channel 要 **Publish**（2026-12-18 發布）：還在 Developing 時只有 channel 管理員與測試人員能登入，其他人在 LINE 登入頁會看到「錯誤 無法正常執行！」
   - 不能用 Auto-discovery (OIDC)：LINE 網頁登入的 ID token 是 HS256，Supabase 只收 ES256，會出現 `unexpected signature algorithm "HS256"`
   - LINE 登入的帳號 user_metadata 只有 name、picture（沒申請 email 權限就沒有 email）；成員清單的頭像只讀 avatar_url，LINE 帳號先顯示名字第一個字
 - [x] 19.3 在 LINE 內建瀏覽器按 Google 登入：改用手機瀏覽器開同一頁（網址加 `openExternalBrowser=1`，打開後自動拿掉），因為 Google 不允許在 App 內建瀏覽器登入
 - [x] 19.4 引導連結牌咖：剛加入時問「你是名單上的哪一位？」、依帳號名字猜、總覽提醒（可關掉）、我的戰績沒連結時直接選（見 personal-stats-design.md〈引導成員連結〉）
-- [ ] 19.5 牌咖頭像：50 個手繪頭像（吉祥物 16、萬筒索各 9、字牌 7），新增牌咖、名單、選人時可以選；牌桌、選人名單、名單顯示頭像，沒選的顯示名字第一個字
-  - 資料庫：`0012_player_avatars.sql`（known_players.avatar、set_player_avatar；名單沒有這個名字時順便新增；合併時保留頭像）。**上線前要在正式站執行 0012**，再部署前端
+- [x] 19.5 牌咖頭像：50 個手繪頭像（吉祥物 16、萬筒索各 9、字牌 7），新增牌咖、名單、選人時可以選；牌桌、選人名單、名單顯示頭像，沒選的顯示名字第一個字
+  - 資料庫：`0012_player_avatars.sql`（known_players.avatar、set_player_avatar；名單沒有這個名字時順便新增；合併時保留頭像）。正式站已執行 0012（2026-12-18 上線）
   - 權限：管理員、一般成員可以改任何牌咖；唯讀成員只能改連結到自己的牌咖
   - 圖由 `scripts/make-avatars.py` 產生，清單在 `src/lib/avatars.ts`
 
