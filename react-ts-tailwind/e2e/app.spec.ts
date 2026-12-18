@@ -208,7 +208,7 @@ test.describe('登入與牌群', () => {
         await expect(page.getByRole('heading', { name: '牌局進行中' })).toBeVisible()
       }
       const statsTab = () =>
-        page.getByRole('navigation', { name: '牌局分頁' }).getByRole('button', { name: '本場統計' }).click()
+        page.getByRole('navigation', { name: '牌局分頁' }).getByRole('button', { name: '數據統計' }).click()
 
       await openGame(0)
       await expect(page.getByRole('button', { name: /^記一把：/ }).first()).toBeVisible()
@@ -1231,7 +1231,7 @@ test.describe('權限在使用中改變與其他情況', () => {
       await page.getByRole('button', { name: /牌局進行中/ }).click()
       await expect(page.getByRole('heading', { name: '牌局進行中' })).toBeVisible()
       await expect(page.getByRole('button', { name: /^記一把：/ })).toHaveCount(0)
-      await page.getByRole('navigation', { name: '牌局分頁' }).getByRole('button', { name: '本場統計' }).click()
+      await page.getByRole('navigation', { name: '牌局分頁' }).getByRole('button', { name: '數據統計' }).click()
       await expect(page.getByRole('button', { name: '結束牌局…' })).toHaveCount(0)
       await expect(page.getByRole('button', { name: '放棄這場牌局' })).toHaveCount(0)
     })

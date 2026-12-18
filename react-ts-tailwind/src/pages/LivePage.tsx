@@ -14,7 +14,8 @@ import { ScoreDialog } from '../components/ScoreDialog'
 import { PenaltyDialog } from '../components/PenaltyDialog'
 import { ResultDialog } from '../components/ResultDialog'
 import { playerStats, rulesSummary, settle, type FinishInput } from '../lib/liveResult'
-import { HandList, SettleList, StatsList } from '../components/LiveSummary'
+import { HandList, SettleList } from '../components/LiveSummary'
+import { LiveStats } from '../components/LiveStats'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { MahjongTable } from '../components/MahjongTable'
 import { WINDS } from '../lib/liveSetup'
@@ -42,9 +43,9 @@ type LiveTab = 'table' | 'hands' | 'stats'
 
 /** 牌局畫面下方的分頁（取代 App 的導覽列） */
 const LIVE_TABS: { value: LiveTab; label: string; icon: string }[] = [
-  { value: 'table', label: '牌桌', icon: 'M9 3h6v6H9zM3 9h6v6H3zM15 9h6v6h-6zM9 15h6v6H9z' },
-  { value: 'hands', label: '逐把紀錄', icon: 'M4 6h16M4 12h16M4 18h10' },
-  { value: 'stats', label: '本場統計', icon: 'M3 20h18M6 20V11M11 20V5M16 20v-6M21 20V9' },
+  { value: 'table', label: '目前牌局', icon: 'M9 3h6v6H9zM3 9h6v6H3zM15 9h6v6h-6zM9 15h6v6H9z' },
+  { value: 'hands', label: '牌局紀錄', icon: 'M3 12a9 9 0 1 0 2.6-6.4M3 4v5h5M12 7v5l3 2' },
+  { value: 'stats', label: '數據統計', icon: 'M4 20h16M6 20v-7M11 20V5M16 20v-10' },
 ]
 
 type Confirming = { kind: 'delete'; index: number } | { kind: 'draw' } | { kind: 'abandon' } | null
@@ -347,9 +348,9 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
       )}
 
       {tab === 'hands' && (
-        <section aria-label="逐把紀錄">
+        <section aria-label="牌局紀錄">
           <div className="mb-2 flex items-baseline justify-between">
-            <h2 className="text-sm text-slate-400">逐把紀錄</h2>
+            <h2 className="text-sm text-slate-400">牌局紀錄</h2>
             {canEdit && hands.length > 0 && <span className="text-xs text-slate-500">點一把可修改</span>}
           </div>
           {hands.length === 0 ? (
@@ -373,10 +374,7 @@ export function LivePage({ game, canEdit, canAbandon = canEdit, busy, knownPlaye
             </p>
           ) : (
             <>
-              <section aria-label="本場統計" className="space-y-2">
-                <h2 className="text-sm text-slate-400">成績統計・共 {played} 把</h2>
-                <StatsList stats={stats} />
-              </section>
+              <LiveStats hands={replay.hands} order={[...seats, ...benched.map((b) => b.name)]} />
               <section aria-label="誰付誰" className="space-y-2">
                 <h2 className="text-sm text-slate-400">結算</h2>
                 <SettleList transfers={settle(stats, fee.mode === 'per_jiang' ? replay.houseFeeTotal : 0)} />
