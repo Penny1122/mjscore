@@ -1730,6 +1730,39 @@ test.describe('牌咖連結與個人戰績', () => {
     })
   })
 
+  test('管理員在名單解除別人的連結：先確認，取消就不變', async ({ page, fake }) => {
+    fake.players.push(
+      { name: 'AA', last_used: null, created_at: '2026-01-01', group_id: GROUP_ID },
+      { name: 'BB', last_used: null, created_at: '2026-01-02', group_id: GROUP_ID, user_id: MEMBER },
+    )
+    const linked = () => fake.players.find((p) => p.name === 'BB')?.user_id
+    await page.goto('/')
+    await nav(page).getByRole('button', { name: '名單' }).click()
+    const list = page.getByRole('list', { name: '牌咖名單' })
+    await expect(list).toContainText('（成員小美）')
+
+    // 沒連結的牌咖沒有這個選項
+    await page.getByRole('button', { name: 'AA 的選項' }).click()
+    await expect(page.getByRole('button', { name: '幫 AA 改名' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '解除 AA 的連結' })).toHaveCount(0)
+    await page.getByRole('button', { name: '取消' }).click()
+
+    const confirm = page.getByRole('alertdialog')
+    await page.getByRole('button', { name: 'BB 的選項' }).click()
+    await page.getByRole('button', { name: '解除 BB 的連結' }).click()
+    await expect(confirm).toContainText('成員小美的個人戰績不會再算進這位牌咖的紀錄')
+    await confirm.getByRole('button', { name: '取消' }).click()
+    await expect(confirm).toHaveCount(0)
+    expect(linked()).toBe(MEMBER)
+
+    await page.getByRole('button', { name: 'BB 的選項' }).click()
+    await page.getByRole('button', { name: '解除 BB 的連結' }).click()
+    await confirm.getByRole('button', { name: '解除連結' }).click()
+    await expect(list).not.toContainText('（成員小美）')
+    await expect(list).toContainText('BB')
+    expect(linked()).toBeNull()
+  })
+
   test('管理員在成員頁改成員對應的牌咖；已連結別人的牌咖不能選', async ({ page, fake }) => {
     fake.players.push(
       {
@@ -1762,6 +1795,15 @@ test.describe('牌咖連結與個人戰績', () => {
 
   test.describe('一般成員', () => {
     test.use({ signedInAs: MEMBER })
+
+    test('不能解除別人的連結', async ({ page, fake }) => {
+      fake.players.push({ name: 'BB', last_used: null, created_at: '2026-01-02', group_id: GROUP_ID, user_id: VIEWER })
+      await page.goto('/')
+      await nav(page).getByRole('button', { name: '名單' }).click()
+      await page.getByRole('button', { name: 'BB 的選項' }).click()
+      await expect(page.getByRole('button', { name: 'BB 換頭像', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '解除 BB 的連結' })).toHaveCount(0)
+    })
 
     test('在成員頁看到每個人對應的牌咖', async ({ page, fake }) => {
       fake.players.push({

@@ -30,6 +30,8 @@ type RosterPageProps = {
   /** 把自己連到這位牌咖，成功回傳 true */
   onLinkSelf?: (name: string) => Promise<boolean>
   onUnlinkSelf?: () => Promise<boolean>
+  /** 管理員：解除別人跟這位牌咖的連結；不是管理員就不給 */
+  onUnlinkOther?: (name: string) => Promise<boolean>
   /** 誰的頭像可以改：all 任何牌咖（管理員、一般成員）、mine 只有連結到自己的、none 不能改 */
   avatarEdit?: 'all' | 'mine' | 'none'
   /** 改頭像，成功回傳 true */
@@ -68,6 +70,7 @@ export function RosterPage({
   memberNames = null,
   onLinkSelf,
   onUnlinkSelf,
+  onUnlinkOther,
   avatarEdit = 'none',
   onSetAvatar,
 }: RosterPageProps) {
@@ -77,6 +80,8 @@ export function RosterPage({
   const [pending, setPending] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [claiming, setClaiming] = useState<string | null>(null)
+  /** 正在確認要解除連結的牌咖 */
+  const [unlinking, setUnlinking] = useState<{ name: string; who: string } | null>(null)
   /** 新增牌咖時選的頭像 */
   const [newAvatar, setNewAvatar] = useState<string | null>(null)
   /** 正在選頭像：新增中的牌咖（{ name: null }）或名單上的某位 */
@@ -84,7 +89,7 @@ export function RosterPage({
   /** 開著「⋯」選單的牌咖 */
   const [menuFor, setMenuFor] = useState<string | null>(null)
 
-  /** 牌咖的「⋯」選單：換頭像、這是我／不是我、改名、刪除 */
+  /** 牌咖的「⋯」選單：換頭像、這是我／不是我、解除連結、改名、刪除 */
   type Action = { label: string; aria: string; tone: string; run: () => void }
   const rowActions = (item: Item, isMine: boolean): Action[] => {
     const list: Action[] = []
@@ -99,6 +104,15 @@ export function RosterPage({
       list.push({ label: '這是我', aria: `${item.name}是我`, tone: 'text-emerald-400', run: () => setClaiming(item.name) })
     if (onUnlinkSelf && isMine)
       list.push({ label: '不是我', aria: `${item.name}不是我`, tone: 'text-slate-300', run: () => void onUnlinkSelf() })
+    if (onUnlinkOther && item.linkedTo !== null && !isMine) {
+      const who = memberNames?.get(item.linkedTo) ?? '這位成員'
+      list.push({
+        label: `解除連結（${who}）`,
+        aria: `解除 ${item.name} 的連結`,
+        tone: 'text-slate-300',
+        run: () => setUnlinking({ name: item.name, who }),
+      })
+    }
     if (canEdit) {
       list.push({ label: '改名', aria: `幫 ${item.name} 改名`, tone: 'text-cyan-300', run: () => setRenaming(item.name) })
       list.push({ label: '從名單刪除', aria: `刪除 ${item.name}`, tone: 'text-rose-400', run: () => setPending(item.name) })
@@ -327,6 +341,18 @@ export function RosterPage({
         onConfirm={() => {
           if (claiming && onLinkSelf) void onLinkSelf(claiming)
           setClaiming(null)
+        }}
+      />
+
+      <ConfirmDialog
+        open={unlinking !== null}
+        title={`解除「${unlinking?.name ?? ''}」的連結？`}
+        message={`${unlinking?.who ?? ''}的個人戰績不會再算進這位牌咖的紀錄。牌咖和已存的紀錄都不受影響，之後可以重新連結。`}
+        confirmLabel="解除連結"
+        onCancel={() => setUnlinking(null)}
+        onConfirm={() => {
+          if (unlinking && onUnlinkOther) void onUnlinkOther(unlinking.name)
+          setUnlinking(null)
         }}
       />
 

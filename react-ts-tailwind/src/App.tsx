@@ -923,6 +923,9 @@ function GroupApp({ api, group, role, account, initialRecord, askLink }: GroupAp
             memberNames={memberNames}
             onLinkSelf={(name) => runWrite(() => api.linkPlayer(groupId, name), { anyMember: true })}
             onUnlinkSelf={() => runWrite(() => api.unlinkPlayer(groupId), { anyMember: true })}
+            onUnlinkOther={
+              canManage(role) ? (name) => runWrite(() => api.setPlayerLink(groupId, name, null)) : undefined
+            }
           />
         )
         break

@@ -54,7 +54,7 @@
 - RPC：
   - `link_player(p_group_id, p_name)`：把自己連到這位牌咖（成員都可以；已被別人連結回 `forbidden`）。
   - `unlink_player(p_group_id)`：取消自己的連結。
-  - `set_player_link(p_group_id, p_name, p_user_id)`：管理員幫人連結或取消（`p_user_id` 為 null）。
+  - `set_player_link(p_group_id, p_name, p_user_id)`：管理員幫人連結或取消（`p_user_id` 為 null）。入口有兩個：名單頁牌咖的「⋯」→「解除連結」，以及「牌群成員與設定」裡成員的牌咖選單。
   - `my_players()`：我在每個牌群連結的牌咖 `[{groupId, groupName, playerName}]`。
 - 紀錄資料直接用現有的讀取（RLS 已讓成員讀得到自己牌群的紀錄），前端依 `my_players()` 篩出自己的那一列再計算，不需要另外的統計函式。
 - `rename_player`、`remove_member` 要處理連結（見上）。
